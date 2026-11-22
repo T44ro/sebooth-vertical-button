@@ -510,7 +510,7 @@ function Landing(): JSX.Element {
                                 {tapToStart && <SeboothLogo theme="royal" className={styles.tapLogo} />}
                                 {tapToStart && (isLoading
                                     ? <SeboothLogo variant="mini" className={styles.tapLoader} label="Memuat" />
-                                    : <span className={styles.tapHint}>Ketuk disini untuk mulai sesi</span>)}
+                                    : <span className={styles.tapHint}>Ketuk di sini untuk mulai sesi</span>)}
                                 <video
                                     ref={videoRef}
                                     className={styles.liveVideo}
@@ -625,7 +625,6 @@ function Landing(): JSX.Element {
                 )}
             </AnimatePresence>
 
-            <div className={styles.version}>v1.0.0</div>
         </motion.div>
     )
 }

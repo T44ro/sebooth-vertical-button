@@ -16,17 +16,17 @@ import styles from './GuideTransition.module.css'
 type Act = 'curtain' | 'flash' | 'print'
 
 const SCRIPT: Record<string, { act: Act; line: string }> = {
-    '/tutorial': { act: 'curtain', line: 'Halo! Aku pandu, ya' },
-    '/frames': { act: 'curtain', line: 'Pilih frame favoritmu!' },
+    '/tutorial': { act: 'curtain', line: 'Halo, aku pandu, ya' },
+    '/frames': { act: 'curtain', line: 'Pilih frame favoritmu' },
     '/payment': { act: 'curtain', line: 'Bayar dulu, yuk' },
-    '/capture': { act: 'flash', line: 'Siap? Senyum!' },
+    '/capture': { act: 'flash', line: 'Siap? Senyum' },
     '/photo-review': { act: 'print', line: 'Cek fotomu dulu' },
     '/review': { act: 'curtain', line: 'Waktunya pilih filter' },
-    '/output': { act: 'print', line: 'Taraa, hasilnya!' },
+    '/output': { act: 'print', line: 'Taraa, hasilnya' },
     '/sharing': { act: 'curtain', line: 'Scan buat simpan' },
     '/finalize': { act: 'print', line: 'Siap dicetak?' },
-    '/flipbook': { act: 'print', line: 'Flipbook jadi!' },
-    '/printing': { act: 'print', line: 'Lagi dicetak...' }
+    '/flipbook': { act: 'print', line: 'Flipbook jadi' },
+    '/printing': { act: 'print', line: 'Lagi dicetak' }
 }
 
 

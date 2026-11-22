@@ -146,7 +146,7 @@ export function SnapBurst(): JSX.Element {
                 <polygon points={SNAP_BURST} fill={SUN} stroke={INK} strokeWidth="6" strokeLinejoin="round" />
                 <polygon points={burstPoints(18, 62, 50, 100, 100, 6)} fill={WHITE} stroke={INK} strokeWidth="4" strokeLinejoin="round" />
             </svg>
-            <span className={styles.snapText}>Cekrek!</span>
+            <span className={styles.snapText}>Cekrek</span>
             <svg viewBox="0 0 300 300" className={styles.snapLines} aria-hidden="true">
                 {Array.from({ length: 12 }, (_, i) => (
                     <line

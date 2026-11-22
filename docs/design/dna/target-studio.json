@@ -1,0 +1,154 @@
+{
+  "meta": {
+    "name": "Sebooth kiosk, target draft: night studio in brand navy + orange (UNVALIDATED)",
+    "description": "Proposed Design DNA for direction A in docs/design/DESIGN.md. Not approved yet. Values are starting points to calibrate on the real booth screen.",
+    "source_references": ["docs/design/dna/current.json", "docs/design/DESIGN.md (visual + interaction thesis)", "unslop tokens (warm dark ramp)", "motion-design Premium archetype"],
+    "created_at": "2026-11-22"
+  },
+  "design_system": {
+    "color": {
+      "palette_type": "brand complementary, restrained: navy ground, royal light, orange accent (blue + orange locked by owner)",
+      "primary": { "hex": "#00113a", "role": "page ground (--brand-ink): the seamless backdrop of a night photo studio" },
+      "secondary": { "hex": "#1d43c4", "role": "royal: static softbox falloff behind the subject and the selected state; never a full-page fill" },
+      "accent": { "hex": "#ff4500", "role": "only: the button 3 action, the countdown number, the REC dot. Text on it is #00113a (5.4:1); white on it is 3.4:1 and not allowed for small text" },
+      "neutral": {
+        "scale": ["#f5f1e8", "#b9c0d4", "#8a93ad", "#14275c", "#0b1c4a", "#00113a", "#000b26"],
+        "usage": "light end for text (primary, secondary, muted) and the photo paper edge; dark end for navy surfaces (raised, card, page, rail)"
+      },
+      "semantic": { "success": "#4cc38a", "warning": "#fe6b00", "error": "#e5484d", "info": "#1d43c4" },
+      "surface": { "background": "#00113a", "card": "#0b1c4a", "elevated": "#14275c" },
+      "contrast_strategy": "quiet navy chrome; contrast and orange reserved for the photo and the one action. #f5f1e8 on #00113a about 16:1, #8a93ad on #00113a about 6:1"
+    },
+    "typography": {
+      "type_scale": {
+        "display": { "size": "128px portrait / clamp(64px, 12vh, 128px) landscape", "weight": "400", "line_height": "1.0", "tracking": "-0.03em" },
+        "heading_1": { "size": "80px / clamp(44px, 7.5vh, 80px)", "weight": "400", "line_height": "1.05", "tracking": "-0.02em" },
+        "heading_2": { "size": "48px / clamp(30px, 4.5vh, 48px)", "weight": "500", "line_height": "1.1", "tracking": "-0.01em" },
+        "heading_3": { "size": "36px / clamp(22px, 3.4vh, 36px)", "weight": "500", "line_height": "1.2", "tracking": "0" },
+        "body": { "size": "32px / clamp(20px, 3vh, 32px)", "weight": "400", "line_height": "1.35", "tracking": "0" },
+        "body_small": { "size": "28px / clamp(18px, 2.6vh, 28px)", "weight": "400", "line_height": "1.35", "tracking": "0" },
+        "caption": { "size": "24px / clamp(16px, 2.2vh, 24px)", "weight": "400", "line_height": "1.3", "tracking": "0.01em" },
+        "overline": { "size": "not used", "weight": "none", "line_height": "none", "tracking": "none" }
+      },
+      "font_families": { "heading": "Fraunces variable (SOFT 100, wght 400, max opsz): soft serif that matches the rounded logo", "body": "Hanken Grotesk (kept, already bundled)", "mono": "none on kiosk" },
+      "font_style_notes": "Fraunces for titles and the one big number per screen (countdown included); Hanken Grotesk 400/500 for everything else, tabular figures for prices and codes; sentence case; nothing below 24px on a kiosk read from 1 to 2 meters"
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "scale": [8, 16, 24, 32, 48, 64, 96, 128],
+      "content_density": "spacious",
+      "section_rhythm": "one subject per screen; 64 to 96px between title block and subject, 24 to 32px inside groups"
+    },
+    "layout": {
+      "grid_system": "stage = viewport minus --rail-w; one subject column with a fixed top edge for titles (same y on every page)",
+      "max_content_width": "stage width minus 2 x 64px portrait, 2 x 48px landscape",
+      "columns": "1 portrait; 2 in landscape where a page has subject + controls",
+      "gutter": "48px",
+      "breakpoints": ["body.app-portrait 1080x1920", "body.app-landscape about 1530x893"],
+      "alignment_tendency": "titles left-aligned on a shared edge; the photo is the centered object"
+    },
+    "shape": {
+      "border_radius": { "small": "12px (buttons, chips)", "medium": "20px (cards)", "large": "28px (modals, panels)", "pill": "only for the button-number keycaps on the rail" },
+      "border_usage": "subtle 1px hairline, primary text at 8%",
+      "divider_style": "1px hairline"
+    },
+    "elevation": {
+      "shadow_style": "none on chrome; one soft shadow under the photo print only",
+      "levels": { "low": "none (surface step)", "medium": "none (surface step + hairline)", "high": "0 24px 48px rgba(0,0,0,.45) for the photo print only" },
+      "depth_cues": "surface steps and hairlines; a static soft light falloff behind the photo"
+    },
+    "iconography": { "style": "line icons", "stroke_weight": "2px at kiosk size", "size_scale": "32 / 40px", "preferred_set": "lucide (only if icons are needed; most pages need none)" },
+    "motion": {
+      "easing": "enter cubic-bezier(0.22, 1, 0.36, 1); exit cubic-bezier(0.4, 0, 1, 1); no overshoot",
+      "duration_scale": { "micro": "150ms (press)", "normal": "400ms (enter, modal)", "macro": "900ms (the print reveal only)" },
+      "entrance_pattern": "fade + rise 12px, title first, subject 60ms later, actions 120ms later",
+      "exit_pattern": "fade 200ms, no movement",
+      "philosophy": "minimal functional, premium: things settle, nothing bounces; loops only for live state"
+    },
+    "components": {
+      "button_style": "primary: orange #ff4500 fill, #00113a text, 12px radius, no shadow; secondary: #14275c fill + hairline, primary text",
+      "input_style": "not used on kiosk",
+      "card_style": "#0b1c4a, 20px radius, hairline, no shadow",
+      "navigation_pattern": "rail #000b26 with hairline divider; numbers as small orange keycaps matching the physical buttons; label in secondary text",
+      "modal_style": "solid dim #000b26 at 80%, no blur; panel #0b1c4a, 28px radius",
+      "list_style": "frame carousel with the selected frame as the only lit, full-size item",
+      "component_notes": "signature: every photo preview sits in a paper edge (#f5f1e8 border, 2% of photo width) with the one soft shadow"
+    }
+  },
+  "design_style": {
+    "aesthetic": {
+      "mood": ["deep", "calm", "assured", "intimate"],
+      "visual_metaphor": "a night photo studio: navy seamless backdrop, one royal-blue softbox, a print in hand",
+      "era_influence": "contemporary studio photography",
+      "genre": "premium event service",
+      "personality_traits": ["composed", "attentive", "quietly confident"],
+      "adjectives": ["deep", "dim", "spacious", "tactile"]
+    },
+    "visual_language": {
+      "complexity": "minimal",
+      "ornamentation": "none on chrome; richness only in the photo",
+      "whitespace_usage": "generous, the dark ground is the stage",
+      "visual_weight_distribution": "one lit subject per screen",
+      "focal_strategy": "the photo or the countdown carries the light; everything else is dim",
+      "contrast_level": "high on the subject, low on chrome",
+      "texture_usage": "none (no grain, no noise)"
+    },
+    "composition": {
+      "hierarchy_method": "size and light, not weight or caps",
+      "balance_type": "centered subject, left-aligned text edge",
+      "flow_direction": "top: title, middle: subject, bottom: action (button 3)",
+      "grouping_strategy": "proximity, hairlines",
+      "negative_space_role": "the studio backdrop; it frames the subject"
+    },
+    "imagery": {
+      "photo_treatment": "photo as a physical print: paper edge, soft shadow, slight settle on arrival",
+      "illustration_style": "mascot kept as brand asset, small, flat, used on Landing and GuideTransition only",
+      "graphic_elements": "none besides logo and mascot",
+      "pattern_usage": "none",
+      "image_shape": "print rectangle, 4px corner (paper), never pill"
+    },
+    "interaction_feel": {
+      "feedback_style": "press: scale 0.98 + surface step, 150ms",
+      "hover_behavior": "none (kiosk); touch press only",
+      "transition_personality": "settling, unhurried",
+      "loading_style": "thin progress line or a single breathing dot only while a real process runs",
+      "microinteraction_density": "low"
+    },
+    "brand_voice_in_ui": {
+      "tone": "a calm studio host",
+      "formality": "friendly, plain Indonesian, no exclamation marks",
+      "cta_style": "verb + object: Mulai foto, Cetak, Ulangi foto",
+      "empty_state_approach": "quiet sentence + what to do next, body size not title size",
+      "error_tone": "plain, says what happened and the button that fixes it"
+    }
+  },
+  "visual_effects": {
+    "overview": {
+      "effect_intensity": "subtle",
+      "performance_tier": "light: no canvas loop, no blur, transform/opacity only",
+      "fallback_strategy": "prefers-reduced-motion: crossfades only",
+      "primary_technology": "CSS + framer-motion (already installed)"
+    },
+    "background_effects": {
+      "type": "static softbox falloff",
+      "description": "one static radial falloff from royal #1d43c4 (low opacity) at the subject to navy #00113a at the edges, like a softbox on seamless paper; one hue family, no animation",
+      "technology": "CSS radial-gradient on .kiosk-art",
+      "params": { "color_palette": ["#1d43c4", "#00113a"], "speed": "static", "density": "1 light", "opacity": "1", "blend_mode": "normal" }
+    },
+    "particle_systems": { "enabled": false, "type": "none", "description": "none", "technology": "none", "params": { "count": "0", "shape": "none", "size_range": "none", "movement_pattern": "none", "color_behavior": "none", "interaction": "none", "spawn_area": "none" } },
+    "3d_elements": { "enabled": false, "type": "none", "description": "none", "technology": "none", "params": { "renderer": "none", "lighting": "none", "camera": "none", "materials": "none", "geometry": "none", "post_processing": "none", "interaction_model": "none" } },
+    "shader_effects": { "enabled": false, "type": "none", "description": "none", "technology": "none", "params": { "uniforms": "none", "vertex_manipulation": "none", "fragment_output": "none", "noise_type": "none", "distortion": "none" } },
+    "scroll_effects": {
+      "parallax": { "enabled": false, "layers": "0", "depth_range": "none", "speed_curve": "none" },
+      "scroll_triggered_animations": { "enabled": false, "trigger_points": "none", "animation_type": "none", "scrub_behavior": "none" },
+      "scroll_morphing": { "enabled": false, "description": "kiosk pages do not scroll" }
+    },
+    "text_effects": { "type": "none", "description": "no text shadow, no split animation", "technology": "none", "params": { "split_strategy": "none", "animation_per_unit": "none", "stagger": "none", "effect_style": "none" } },
+    "cursor_effects": { "enabled": false, "type": "none", "description": "kiosk", "params": { "shape": "none", "size": "none", "blend_mode": "none", "trail": "none", "interaction_zone": "none" } },
+    "image_effects": { "type": "print reveal", "description": "the one motion: the finished photo slides down out of a slot line and settles, shadow arriving 60ms after the paper", "technology": "framer-motion", "params": { "filter_pipeline": "unchanged (LUT in main)", "hover_transform": "none", "reveal_animation": "translateY(-40%) to 0 + clip from top, 900ms, enter easing; reduced motion: 200ms fade", "distortion_type": "none" } },
+    "glassmorphism_neumorphism": { "enabled": false, "style": "none", "params": { "blur_radius": "0", "transparency": "solid dim", "border_treatment": "hairline", "shadow_type": "none", "light_source_angle": "none" } },
+    "canvas_drawings": { "enabled": false, "type": "none", "description": "AmbientArt off by default; still selectable in Admin for operators who want it", "technology": "none", "params": { "draw_method": "none", "animation_loop": "none", "color_scheme": "none", "responsiveness": "none", "interaction": "none" } },
+    "svg_animations": { "enabled": true, "type": "state indicators only", "description": "countdown ring, REC dot, printing progress; CaptureArt decorative loops removed or played once", "params": { "animation_method": "CSS keyframes, transform/opacity", "path_morphing": "none", "stroke_animation": "countdown ring stroke-dashoffset", "filter_effects": "none" } },
+    "composite_notes": "Richness moves from the chrome to the photo. The only lit object on each screen is the subject. Calibrate type sizes and the falloff on the real booth display before rolling past Landing."
+  }
+}

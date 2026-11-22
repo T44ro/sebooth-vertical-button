@@ -158,7 +158,7 @@ function SharingPage(): JSX.Element {
                 {isGenerating ? (
                     <div className={styles.loadingQr}>
                         <div className={styles.spinner}></div>
-                        <p>Menyiapkan QR...</p>
+                        <p>Menyiapkan QR</p>
                     </div>
                 ) : error ? (
                     <div className={styles.loadingQr}>

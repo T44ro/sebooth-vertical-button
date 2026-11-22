@@ -93,7 +93,7 @@ const defaultConfig: AppConfig = {
     flipbookSheets: 6,
     flipbookDurationSec: 4,
     buttonRailEnabled: true,
-    landingArt: { enabled: true, style: 'aurora', colors: ['#ff4500', '#fe6b00', '#5b8cff'], opacity: 0.85, liveOpacity: 0.35, speed: 1 },
+    landingArt: { enabled: false, style: 'aurora', colors: ['#ff4500', '#fe6b00', '#5b8cff'], opacity: 0.85, liveOpacity: 0.35, speed: 1 },
     buttonRailPositions: [22, 50, 78],
     // Camera Preview Adjustments
     cameraZoom: 1.0,

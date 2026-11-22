@@ -145,7 +145,7 @@ function PrintingPage(): JSX.Element {
                 console.log('[PrintingPage] Remote print result:', result)
 
                 if (!result.success) {
-                    setError(result.error || 'Remote print failed — check connection to Print Server')
+                    setError(result.error || 'Cetak jarak jauh gagal. Periksa sambungan ke server cetak.')
                     setTimeout(() => {
                         sendSessionCompletedAndGoHome(false)
                     }, 5000)
@@ -230,7 +230,7 @@ function PrintingPage(): JSX.Element {
                 onConfirm={handleConfirmBackHome}
             />
 
-            {error && <div className={styles.errorMessage}>{error}{config.concertMode && !printCompleted && ' — Cetakan tidak terkirim, panggil petugas booth.'}</div>}
+            {error && <div className={styles.errorMessage}>{error}{config.concertMode && !printCompleted && ' Cetakan tidak terkirim, panggil petugas booth.'}</div>}
 
             {showPickup ? (
                 <div className={styles.content}>

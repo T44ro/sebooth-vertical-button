@@ -85,7 +85,7 @@ export function PrintQuantityModal({ isOpen, onClose, onConfirm, initialQuantity
 
                     <h2 className={styles.title}>Mau cetak berapa foto?</h2>
                     <p className={styles.subtitle}>
-                        Kelipatan 2: satu lembar cetak berisi 2 photostrip
+                        Satu lembar cetak berisi 2 photostrip
                     </p>
 
                     <div className={styles.quantitySelector}>

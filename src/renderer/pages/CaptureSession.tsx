@@ -1327,7 +1327,7 @@ function CaptureSession(): JSX.Element {
                                 animate={{ opacity: 1, y: 0 }}
                                 exit={{ opacity: 0 }}
                             >
-                                <span className="kiosk-title">{burstSaving ? 'Menyimpan foto...' : 'Terus bergerak!'}</span>
+                                <span className="kiosk-title">{burstSaving ? 'Menyimpan foto' : 'Terus bergerak'}</span>
                             </motion.div>
                         )}
                         {captureState === 'capturing' && !currentSession?.flipbook && (

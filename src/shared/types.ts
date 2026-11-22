@@ -264,6 +264,7 @@ export interface AppConfig {
 
     // Abstract 2D gradient animation on the homepage (also overlays the live camera background)
     landingArt?: AmbientArtSettings
+    landingArtStudio?: boolean // set once the old default aurora (blends into purple over royal) was switched off
 
     // Right-edge legend for the 3 physical buttons (1 top, 2 middle, 3 bottom)
     buttonRailEnabled?: boolean

@@ -34,7 +34,7 @@ const STEPS: Record<string, Step[]> = {
     '/capture': [
         { line: 'Ketuk tombol di bawah foto untuk mulai', doneBy: ['countdown'] },
         { line: 'Lihat ke kamera, ada hitung mundur', doneBy: ['shot'] },
-        { line: 'Siapkan gaya terbaikmu!' }
+        { line: 'Siapkan gaya terbaikmu' }
     ],
     '/photo-review': [
         { line: 'Geser untuk lihat foto lainnya', doneBy: ['swipe'] },
@@ -48,7 +48,7 @@ const STEPS: Record<string, Step[]> = {
     ],
     '/output': [
         { line: 'Geser untuk lihat GIF dan Live Photo', doneBy: ['media', 'swipe'] },
-        { line: 'Boleh difoto pakai HP-mu!' },
+        { line: 'Boleh difoto pakai HP-mu' },
         { line: 'Ketuk Lanjutkan untuk ambil QR' }
     ],
     '/sharing': [
@@ -86,7 +86,7 @@ function react(path: string, type: MascotAction, data: Record<string, string>, c
         case '/output':
             return type === 'media' ? `Ini ${data.title}. Boleh difoto pakai HP-mu!` : null
         case '/capture':
-            if (type === 'countdown') return 'Siap-siap... senyum!'
+            if (type === 'countdown') return 'Siap-siap, senyum'
             if (type === 'shot') return count >= 2 ? 'Cekrek! Makin keren' : 'Cekrek! Mantap'
             return null
         default:

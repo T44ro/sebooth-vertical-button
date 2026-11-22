@@ -64,7 +64,7 @@ export class ConfigService {
         flipbookDurationSec: 4,
         buttonRailEnabled: true,
         mascotAssistant: false,
-        landingArt: { enabled: true, style: 'aurora', colors: ['#ff4500', '#fe6b00', '#5b8cff'], opacity: 0.85, liveOpacity: 0.35, speed: 1 },
+        landingArt: { enabled: false, style: 'aurora', colors: ['#ff4500', '#fe6b00', '#5b8cff'], opacity: 0.85, liveOpacity: 0.35, speed: 1 },
         buttonRailPositions: [22, 50, 78],
         // Camera Preview Adjustments
         skipTutorial: false,
@@ -112,7 +112,18 @@ export class ConfigService {
                 const data = fs.readFileSync(this.configPath, 'utf-8')
                 const diskConfig = JSON.parse(data)
                 // Merge with default to catch any newly added schema fields
-                this.config = { ...this.defaultConfig, ...diskConfig }
+                const merged: AppConfig = { ...this.defaultConfig, ...diskConfig }
+                this.config = merged
+                // One-time fix: the old default aurora (orange blobs over royal blue blend into purple on screen)
+                // is switched off; a palette the operator picked is left alone.
+                if (!merged.landingArtStudio) {
+                    const art = merged.landingArt
+                    if (art?.enabled && art.colors?.join() === '#ff4500,#fe6b00,#5b8cff') {
+                        merged.landingArt = { ...art, enabled: false }
+                    }
+                    merged.landingArtStudio = true
+                    this.saveConfig()
+                }
             } else {
                 this.config = this.defaultConfig
                 this.saveConfig()

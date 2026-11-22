@@ -265,7 +265,7 @@ function OutputPage(): JSX.Element | null {
             ) : (
                 <div className={styles.loadingMedia}>
                     <div className={styles.mediaSpinner} />
-                    <span>Memproses Photostrip...</span>
+                    <span>Memproses photostrip</span>
                 </div>
             )
         }
@@ -284,7 +284,7 @@ function OutputPage(): JSX.Element | null {
             ) : (
                 <div className={styles.loadingMedia}>
                     <div className={styles.mediaSpinner} />
-                    <span>Memproses GIF...</span>
+                    <span>Memproses GIF</span>
                 </div>
             )
         }
@@ -436,7 +436,7 @@ function OutputPage(): JSX.Element | null {
                             loop={true}
                             style={{ width: 360, height: 360, marginBottom: 'var(--spacing-xl)' }}
                         />
-                        <p>{isUploading ? 'Uploading to Cloud...' : 'Processing Magic...'}</p>
+                        <p>{isUploading ? 'Mengunggah hasil' : 'Menyiapkan hasil'}</p>
                         {uploadStatus && <p className={styles.statusSubtext}>{uploadStatus}</p>}
                     </motion.div>
                 )}
@@ -445,7 +445,7 @@ function OutputPage(): JSX.Element | null {
             {/* Main Header Title */}
             <div className={styles.header}>
                 <h2>Sesi Foto Selesai</h2>
-                <p>Lihat & Review Hasil Media Anda</p>
+                <p>Lihat semua hasil sesi kamu</p>
             </div>
 
             {/* 3D Infinite Circular Sliding Carousel */}
