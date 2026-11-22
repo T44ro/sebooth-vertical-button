@@ -49,6 +49,8 @@ function CaptureSession(): JSX.Element {
     const [countdown, setCountdown] = useState(config.countdownDuration)
     const [currentSlotIndex, setCurrentSlotIndex] = useState(0)
     const [lastCapturedImage, setLastCapturedImage] = useState<string | null>(null)
+    // CSS that makes the shot right after the shutter look exactly like the live view (set per shot)
+    const [previewTransform, setPreviewTransform] = useState('scaleX(-1)')
     const [isLoadingCamera, setIsLoadingCamera] = useState(true)
     const [initTry, setInitTry] = useState(1) // shown on the loading overlay while init retries
     const [initRun, setInitRun] = useState(0) // bump to re-run the unified camera init ("Coba lagi")
@@ -768,10 +770,12 @@ function CaptureSession(): JSX.Element {
                     console.error('[CaptureSession] ❌ Native camera capture threw exception (possible timeout/hang):', e);
                 }
 
+                let fromWebcam = false
                 if (!dataUrl) {
                     if (config.cameraMode === 'mock') {
                         console.log('[CaptureSession] Camera mode is mock, capturing from webcam...');
                         dataUrl = captureFromWebcam();
+                        fromWebcam = !!dataUrl
                     }
                 }
 
@@ -788,6 +792,24 @@ function CaptureSession(): JSX.Element {
                 }
 
                 if (dataUrl) {
+                    // The shot shown after the shutter must look exactly like the live view: same turn, same mirror.
+                    const shot = dataUrl
+                    const rotation = config.cameraRotation || 0
+                    // Camera file: the browser already turned it upright from EXIF; the live view is mirrored
+                    let transform = 'scaleX(-1)'
+                    if (fromWebcam) {
+                        transform = 'none' // the canvas already drew it turned + mirrored like the live view
+                    } else if (rotation === 90 || rotation === 270) {
+                        const rawSideways = await new Promise<boolean>((resolve) => {
+                            const im = new Image()
+                            im.onload = () => resolve(im.naturalWidth > im.naturalHeight)
+                            im.onerror = () => resolve(false)
+                            im.src = shot
+                        })
+                        // No EXIF orientation in the file: still the sideways sensor frame, so use the live view's own CSS
+                        if (rawSideways) transform = `rotate(${rotation}deg) scaleX(-1)`
+                    }
+                    setPreviewTransform(transform)
                     setLastCapturedImage(dataUrl)
 
                     // Save photo to session store with video for Live Photo
@@ -1356,8 +1378,13 @@ function CaptureSession(): JSX.Element {
                                     src={lastCapturedImage}
                                     alt="Captured"
                                     className={styles.previewImage}
-                                    // Same as the live view, which is always shown mirrored
-                                    style={{ transform: 'scaleX(-1)' }}
+                                    // Identical to the live view (see previewTransform); a turned image swaps its size limits
+                                    style={{
+                                        transform: previewTransform,
+                                        ...(previewTransform.startsWith('rotate') && viewfinderSize.width
+                                            ? { maxWidth: viewfinderSize.height * 0.98, maxHeight: viewfinderSize.width * 0.98 }
+                                            : {})
+                                    }}
                                 />
                                 <div className={styles.previewBadge}>
                                     Foto {captureSlots.findIndex(s => s.id === currentFrame.slots[currentSlotIndex]?.id) + 1} tersimpan
