@@ -98,9 +98,15 @@ export class PrintQueueService {
         }
     }
 
-    /** Non-failed job already received for this session (used to drop duplicate remote sends). */
-    public findActiveBySession(sessionId: string): PrintJob | undefined {
-        return [...this.queue, ...this.history].find(j => j.sessionId === sessionId && j.status !== 'FAILED')
+    /** Non-failed job already received for this session (used to drop duplicate remote sends).
+     *  Jobs staff started from the saved strips in `exceptDir` don't count: the booth's own print, with its pickup code, must still get through. */
+    public findActiveBySession(sessionId: string, exceptDir: string): PrintJob | undefined {
+        return [...this.queue, ...this.history].find(j => j.sessionId === sessionId && j.status !== 'FAILED' && path.dirname(j.filePath) !== exceptDir)
+    }
+
+    /** Any job (also failed) of this session: it is already on the Loket list. */
+    public hasSession(sessionId: string): boolean {
+        return [this.queue, this.history].some(list => list.some(j => j.sessionId === sessionId))
     }
 
     public addJob(sessionId: string, filePath: string, printerName: string, copies: number = 1, sourceDevice?: string, label?: string): PrintJob {

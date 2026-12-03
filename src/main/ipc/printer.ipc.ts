@@ -18,7 +18,8 @@ export function registerPrinterHandlers(ipcMain: IpcMain): void {
         const config = configService.getConfig()
         if (!config.printClientEnabled || !config.printServerUrl) return
         remotePrintService.setServerUrl(config.printServerUrl)
-        remotePrintService.flushPending()
+        // Waiting prints go first, then the strips nobody printed
+        remotePrintService.flushPending().then(() => remotePrintService.syncSessions(config.deviceName || 'Unknown Device'))
         remotePrintService.sendHeartbeat(config.deviceName || 'Booth', config.boothCode)
     }, 10000)
 
@@ -70,7 +71,7 @@ export function registerPrinterHandlers(ipcMain: IpcMain): void {
     // Print with options (Routed through the queue)
     ipcMain.handle('printer:print-with-options', async (
         _,
-        options: { printerName: string; data: string; copies: number; options?: any }
+        options: { printerName: string; data: string; copies: number; sessionId?: string; options?: any }
     ): Promise<APIResponse<PrintResult>> => {
         console.log('[IPC] printer:print-with-options called with options:', options)
         console.log('[IPC] options type:', typeof options)
@@ -90,7 +91,7 @@ export function registerPrinterHandlers(ipcMain: IpcMain): void {
             fs.writeFileSync(tempFilePath, buffer)
             console.log('[IPC] Saved base64 data to temp file: ${tempFilePath}, file size:', fs.statSync(tempFilePath).size)
             
-            const sessionId = 'printing_page'
+            const sessionId = options.sessionId || 'printing_page'
             const config = configService.getConfig()
             
             printQueueService.addJob(sessionId, tempFilePath, printerName, copies, config.deviceName || 'Local')

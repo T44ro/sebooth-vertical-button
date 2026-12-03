@@ -188,6 +188,7 @@ function PrintingPage(): JSX.Element {
                 printerName: config.printerName,
                 data: compositeDataUrl,
                 copies,
+                sessionId: currentSession!.id,
                 options: {}
             })
             

@@ -7,7 +7,7 @@ interface PrintJob {
     sessionId: string
     filePath: string
     copies: number
-    status: 'QUEUED' | 'PRINTING' | 'COMPLETED' | 'FAILED'
+    status: 'QUEUED' | 'PRINTING' | 'COMPLETED' | 'FAILED' | 'SAVED' // SAVED = session on disk, never printed
     createdAt: number
     completedAt?: number
     sourceDevice?: string
@@ -20,7 +20,7 @@ interface PrintJob {
 interface BoothBeat { deviceName: string; boothCode?: string; pending: number; lastSeen: number }
 interface ServerStatus {
     serverTime: number
-    version?: number
+    version?: string
     printServerEnabled: boolean
     printerName: string
     deviceName: string
@@ -28,8 +28,8 @@ interface ServerStatus {
     booths: BoothBeat[]
 }
 
-type View = 'QUEUED' | 'PRINTING' | 'READY' | 'FAILED' | 'PICKED' | 'REPRINTED'
-type Filter = 'open' | 'READY' | 'busy' | 'FAILED' | 'PICKED' | 'all'
+type View = 'QUEUED' | 'PRINTING' | 'READY' | 'FAILED' | 'PICKED' | 'REPRINTED' | 'SAVED'
+type Filter = 'open' | 'READY' | 'busy' | 'FAILED' | 'PICKED' | 'SAVED' | 'all'
 interface Toast { text: string; bad?: boolean; action?: { label: string; fn: () => void } }
 interface Confirm { text: string; yes: string; onYes: () => void }
 
@@ -39,7 +39,8 @@ const VIEW_TEXT: Record<View, string> = {
     READY: 'Siap diambil',
     FAILED: 'Gagal',
     PICKED: 'Sudah diambil',
-    REPRINTED: 'Dicetak ulang'
+    REPRINTED: 'Dicetak ulang',
+    SAVED: 'Belum dicetak'
 }
 
 const FILTERS: { id: Filter; label: string }[] = [
@@ -48,6 +49,7 @@ const FILTERS: { id: Filter; label: string }[] = [
     { id: 'busy', label: 'Antre / cetak' },
     { id: 'FAILED', label: 'Gagal' },
     { id: 'PICKED', label: 'Diambil' },
+    { id: 'SAVED', label: 'Belum dicetak' },
     { id: 'all', label: 'Semua' }
 ]
 
@@ -77,6 +79,10 @@ const inFilter = (v: View, f: Filter): boolean => {
 
 const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '')
 const clock = (t: number) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+// The list spans several days: a time alone is only clear for today
+const when = (t: number) => new Date(t).toDateString() === new Date().toDateString()
+    ? clock(t)
+    : `${new Date(t).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} ${clock(t)}`
 const ago = (ms: number) => ms < 60000 ? `${Math.round(ms / 1000)} dtk lalu` : `${Math.round(ms / 60000)} mnt lalu`
 
 async function getJson(path: string) {
@@ -120,7 +126,7 @@ function PickupCounter(): JSX.Element {
 
     const searchRef = useRef<HTMLInputElement>(null)
     const modalRef = useRef<HTMLDivElement>(null)
-    const versionRef = useRef<number | undefined>(-1)
+    const versionRef = useRef<string | undefined>('')
 
     const refresh = useCallback(async (force = false) => {
         // A phone in a pocket keeps the tab alive; no need to poll it
@@ -130,9 +136,10 @@ function PickupCounter(): JSX.Element {
             setStatus(s)
             // The lists can be 2000 jobs, so only pull them when the server says something changed
             if (force || s.version === undefined || s.version !== versionRef.current) {
-                const [q, h] = await Promise.all([getJson('/api/print/queue'), getJson('/api/print/history')])
-                // Waiting jobs first (oldest first), then finished jobs (newest first)
-                setJobs([...(Array.isArray(q) ? q : []), ...(Array.isArray(h) ? h : [])])
+                const lists = await Promise.all(['queue', 'history', 'sessions'].map(l => getJson(`/api/print/${l}`)))
+                const [q, h, saved] = lists.map((l): PrintJob[] => Array.isArray(l) ? l : [])
+                // Waiting jobs first (oldest first), then finished jobs and never-printed sessions (newest first)
+                setJobs([...q, ...[...h, ...saved].sort((a, b) => b.createdAt - a.createdAt)])
                 versionRef.current = s.version
             }
             setOffline(false)
@@ -224,18 +231,18 @@ function PickupCounter(): JSX.Element {
     // Sheet count for "Cetak tambahan" / "Cetak ulang"; starts at the job's own count, resets when another job is opened
     const [extra, setExtra] = useState({ id: '', n: 1 })
     const printExtra = (job: PrintJob, n: number) => setConfirm({
-        text: `Cetak tambahan ${n} lembar untuk ${job.label || 'strip ini'}?`,
+        text: `Cetak ${job.status === 'SAVED' ? '' : 'tambahan '}${n} lembar untuk ${job.label || 'strip ini'}?`,
         yes: `Cetak ${n} lembar`,
         onYes: async () => {
             if (await run(() => post(`/api/print/jobs/${job.id}/extra`, { copies: n }))) {
-                setToast({ text: `${n} lembar tambahan ${job.label || ''} masuk antrean cetak.` })
+                setToast({ text: `${n} lembar ${job.status === 'SAVED' ? '' : `tambahan ${job.label || ''} `}masuk antrean cetak.` })
                 setExtra({ id: '', n: 1 })
             }
         }
     })
 
     const counts = useMemo(() => {
-        const c: Record<Filter, number> = { open: 0, READY: 0, busy: 0, FAILED: 0, PICKED: 0, all: 0 }
+        const c: Record<Filter, number> = { open: 0, READY: 0, busy: 0, FAILED: 0, PICKED: 0, SAVED: 0, all: 0 }
         for (const j of jobs) {
             if (booth && j.sourceDevice !== booth) continue
             const v = viewOf(j)
@@ -349,6 +356,10 @@ function PickupCounter(): JSX.Element {
                         <p>Artinya cetakan belum sampai ke loket. Lihat panel Booth: kalau ada "tertunda", cetakan masih menunggu di booth dan akan masuk otomatis begitu jaringan tersambung. Kalau booth tidak muncul atau lama tidak terlihat, cek koneksi WiFi / Print Server URL di booth itu.</p>
                     </div>
                     <div>
+                        <h3>Sesi belum dicetak</h3>
+                        <p>Filter "Belum dicetak" berisi strip dari semua booth (3 hari terakhir) yang tidak pernah masuk antrean cetak, jadi tidak punya kode. Cari lewat booth, foto, dan jamnya, lalu tekan "Cetak".</p>
+                    </div>
+                    <div>
                         <h3>Cetakan gagal</h3>
                         <p>Kartu merah = gagal. Betulkan printer (kertas habis, macet, kabel), lalu tekan "Cetak ulang". Strip yang macet tapi tercatat "Siap" juga bisa dicetak ulang dari detailnya.</p>
                     </div>
@@ -425,7 +436,7 @@ function PickupCounter(): JSX.Element {
                                 <div className={styles.cardInfo}>
                                     <div className={styles.code}>{job.label || '—'}</div>
                                     <span className={styles.status}>{VIEW_TEXT[v]}</span>
-                                    <span className={styles.meta}>{job.sourceDevice || 'Lokal'} · {clock(job.createdAt)} · {job.copies}x</span>
+                                    <span className={styles.meta}>{job.sourceDevice || 'Lokal'} · {when(job.createdAt)}{v !== 'SAVED' && ` · ${job.copies}x`}</span>
                                 </div>
                             </button>
                         )
@@ -459,9 +470,9 @@ function PickupCounter(): JSX.Element {
                             <span className={`${styles.badge} ${styles[`v${viewOf(selected)}`]}`}>{VIEW_TEXT[viewOf(selected)]}</span>
                             <dl className={styles.facts}>
                                 <dt>Booth</dt><dd>{selected.sourceDevice || 'Lokal'}</dd>
-                                <dt>Masuk</dt><dd>{clock(selected.createdAt)}</dd>
+                                <dt>{selected.status === 'SAVED' ? 'Foto' : 'Masuk'}</dt><dd>{when(selected.createdAt)}</dd>
                                 {selected.completedAt && <><dt>Selesai</dt><dd>{clock(selected.completedAt)}</dd></>}
-                                <dt>Jumlah</dt><dd>{selected.copies} lembar</dd>
+                                {selected.status !== 'SAVED' && <><dt>Jumlah</dt><dd>{selected.copies} lembar</dd></>}
                                 {selected.pickedUpAt && <><dt>Diambil</dt><dd>{clock(selected.pickedUpAt)}</dd></>}
                             </dl>
                             {selected.status === 'FAILED' && selected.errorMessage && <p className={styles.errorText}>{selected.errorMessage}</p>}
@@ -469,13 +480,15 @@ function PickupCounter(): JSX.Element {
                                 <p className={styles.muted}>Sudah dicetak ulang {clock(selected.reprintedAt)} — serahkan dari kartu kode yang sama yang terbaru.</p>
                             )}
 
-                            {(selected.status === 'COMPLETED' || selected.status === 'FAILED') && (
+                            {(selected.status === 'COMPLETED' || selected.status === 'FAILED' || selected.status === 'SAVED') && (
                                 <div className={styles.extraRow}>
                                     <span className={styles.extraLabel}>Jumlah cetak</span>
                                     <button className={styles.ghostBtn} disabled={sheets <= 1} onClick={() => setExtra({ id: selected.id, n: sheets - 1 })} aria-label="Kurangi">−</button>
                                     <strong className={styles.extraNum}>{sheets} lembar</strong>
                                     <button className={styles.ghostBtn} disabled={sheets >= 20} onClick={() => setExtra({ id: selected.id, n: sheets + 1 })} aria-label="Tambah">+</button>
-                                    <button className={styles.solidBtn} disabled={busy} onClick={() => printExtra(selected, sheets)}>Cetak tambahan</button>
+                                    <button data-primary={selected.status === 'SAVED' ? true : undefined} className={styles.solidBtn} disabled={busy} onClick={() => printExtra(selected, sheets)}>
+                                        {selected.status === 'SAVED' ? 'Cetak' : 'Cetak tambahan'}
+                                    </button>
                                 </div>
                             )}
 

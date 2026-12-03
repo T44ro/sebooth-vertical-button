@@ -95,7 +95,7 @@ const api = {
         print: (filePath: string, printerName?: string): Promise<APIResponse<PrintResult>> =>
             ipcRenderer.invoke('printer:print', filePath, printerName),
 
-        printWithOptions: (options: { printerName: string; data: string; copies: number; options?: any }): Promise<APIResponse<PrintResult>> =>
+        printWithOptions: (options: { printerName: string; data: string; copies: number; sessionId?: string; options?: any }): Promise<APIResponse<PrintResult>> =>
             ipcRenderer.invoke('printer:print-with-options', options),
             
         getQueue: (): Promise<APIResponse<any[]>> =>
