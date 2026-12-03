@@ -6,9 +6,9 @@
     z-index: 800;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     height: var(--top-chip-h);
-    padding: 0 20px;
+    padding: 0 24px;
     background: var(--brand-ink);
     border: 2px solid rgba(255, 255, 255, 0.18);
     border-radius: var(--radius-full);
@@ -19,7 +19,40 @@
 .timerOverlay.warning {
     background: var(--brand-orange);
     border-color: var(--brand-orange);
+}
+
+/* Last 10 seconds: pulse (a live state, switched off for reduced motion) */
+.timerOverlay.urgent {
     animation: pulse 0.8s ease-in-out infinite alternate;
+}
+
+/* Capture page: the time is the one thing guests must not miss. Centred on the stage (left of the rail),
+   taller than the 56px chips, bigger digits. Centred with auto margins: framer-motion owns transform. */
+.timerOverlay.prominent {
+    left: 0;
+    right: var(--rail-w);
+    width: max-content;
+    margin-inline: auto;
+    height: 80px;
+    padding: 0 32px;
+    gap: 16px;
+    border-width: 3px;
+}
+
+.prominent .timerLabel {
+    font-size: 20px;
+}
+
+.prominent .timerValue {
+    font-size: 48px;
+}
+
+.prominent.warning .timerLabel {
+    color: #FFFFFF;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .timerOverlay.urgent { animation: none; }
 }
 
 @keyframes pulse {
@@ -28,8 +61,8 @@
 }
 
 .timerLabel {
-    font-size: 15px;
-    font-weight: 700;
+    font-size: 17px;
+    font-weight: 800;
     color: rgba(255, 255, 255, 0.75);
 }
 

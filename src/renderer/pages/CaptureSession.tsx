@@ -1130,44 +1130,52 @@ function CaptureSession(): JSX.Element {
                     duration={concertSecondsLeft}
                     onTimeout={() => setConcertTimeUp(true)}
                     enabled={!!deadline}
-                    label="Sisa Waktu"
+                    label="Sisa waktu"
+                    prominent
                 />
             ) : (
                 <SessionTimer
                     duration={config.captureTimeout}
                     onTimeout={() => navigate('/review')}
                     enabled={config.sessionTimerEnabled}
-                    label="Capture Session"
+                    label="Sisa waktu"
+                    prominent
                 />
             )}
 
-            {/* Top bar: operator button (top-left corner), SessionTimer chip at the same top/height on the right.
-                Cancelling the session is physical button 1. */}
+            {/* Top bar, one role per place: guest buttons left, the big timer centred (SessionTimer prominent),
+                progress + the operator's live-view gear right. Cancelling the session is physical button 1. */}
             <div className={styles.operatorBar}>
-                {/* Touch booth has no rail: cancel and progress live up here */}
+                {/* Touch booth has no rail: cancel and the view toggle live up here */}
                 {touch && captureState === 'idle' && (
                     <button type="button" className={styles.operatorBtn} onClick={() => setIsConfirmModalOpen(true)}>
                         Batal
                     </button>
-                )}
-                {touch && (
-                    <span className={`${styles.operatorBtn} ${styles.progressChip}`}>Foto {shotNumber}/{captureSlots.length}</span>
                 )}
                 {touch && captureState === 'idle' && (
                     <button type="button" className={`${styles.operatorBtn} ${styles.viewToggle}`} onClick={toggleView}>
                         {wideView ? 'Wide view' : 'Default view'}
                     </button>
                 )}
-                {/* Gear Button for Live View adjustment */}
-                <motion.button
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
+            </div>
+            <div className={styles.statusBar}>
+                {touch && (
+                    <span className={`${styles.operatorBtn} ${styles.progressChip}`}>Foto {shotNumber}/{captureSlots.length}</span>
+                )}
+                {/* Operator only: live view calibration, kept small so guests don't read it as theirs */}
+                <button
+                    type="button"
                     onClick={() => setIsAdjustPanelOpen(!isAdjustPanelOpen)}
-                    title="Atur live view"
-                    className={styles.operatorBtn}
+                    title={isAdjustPanelOpen ? 'Tutup atur live view' : 'Atur live view'}
+                    aria-label={isAdjustPanelOpen ? 'Tutup atur live view' : 'Atur live view'}
+                    aria-pressed={isAdjustPanelOpen}
+                    className={`${styles.gearBtn} ${isAdjustPanelOpen ? styles.gearOpen : ''}`}
                 >
-                    {isAdjustPanelOpen ? 'Tutup atur' : 'Atur live view'}
-                </motion.button>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3" />
+                        <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+                    </svg>
+                </button>
             </div>
 
             {/* Main Capture Area */}
@@ -1537,7 +1545,7 @@ function CaptureSession(): JSX.Element {
                         transition={{ type: 'spring', damping: 25, stiffness: 200 }}
                         style={{
                             position: 'fixed',
-                            top: 'calc(var(--top-chip-top) + var(--top-chip-h) + 12px)',
+                            top: 'calc(var(--top-chip-top) + 80px + 12px)', // under the prominent timer row
                             right: 'calc(var(--rail-w) + 20px)',
                             width: '320px',
                             backgroundColor: 'rgba(26, 26, 46, 0.95)',
