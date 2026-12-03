@@ -68,7 +68,7 @@ const defaultConfig: AppConfig = {
     // Queue Integration
     queueEnabled: false,
     queueEventId: '',
-    queueWebhookSecret: 'sebooth-queue-webhook-2026',
+    queueWebhookSecret: '',
     queueApiUrl: 'https://www.sebooth.in',
     appOrientation: 'portrait',
     cameraRotation: 0,

@@ -3723,9 +3723,9 @@ function AdminDashboard(): JSX.Element {
                             <p>Shared secret untuk autentikasi webhook (harus sama dengan website)</p>
                             <input
                                 type="password"
-                                value={config.queueWebhookSecret || 'sebooth-queue-webhook-2026'}
+                                value={config.queueWebhookSecret || ''}
                                 onChange={(e) => updateConfig({ queueWebhookSecret: e.target.value })}
-                                placeholder="sebooth-queue-webhook-2026"
+                                placeholder="QUEUE_WEBHOOK_SECRET dari Vercel"
                                 style={{
                                     width: '100%',
                                     padding: '10px 14px',
