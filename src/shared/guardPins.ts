@@ -18,11 +18,11 @@ export interface OwnerKeyPin {
 export const GUARD_API_BASE = 'https://www.sebooth.in'
 export const GUARD_APPROVE_URL = 'https://www.sebooth.in/admin?tab=booths'
 
-export const SERVER_PUBLIC_KEY = ''
+export const SERVER_PUBLIC_KEY = 'MCowBQYDK2VwAyEAJEiE2oh4WdYNcFzX6UtKITZIc8xpoolnoT33GK/agvc='
 
 export const OWNER_KEYS: OwnerKeyPin[] = []
 
-export const RECOVERY_PUBLIC_KEYS: string[] = []
+export const RECOVERY_PUBLIC_KEYS: string[] = ['MCowBQYDK2VwAyEAAe06+8lzuFnBPeKcOibtf4brTc/LplS1L4qSgGuJqOA=']
 
 /** Remote update feed (must match build.publish[0].url in package.json) and the release signing key.
  *  RELEASE_PUBLIC_KEY <- `node scripts/publish-release.mjs keygen <file>`; empty = remote update refused. */
