@@ -52,12 +52,12 @@ export class PrinterHandler {
         }
     }
 
-    // Electron 36 removed PrinterInfo.isDefault; Windows stores the default as "Name,winspool,Ne01:".
+    // Electron 36 removed PrinterInfo.isDefault. Ask WMI: the registry "Device" value can be stale.
     private async defaultPrinterName(): Promise<string | undefined> {
         if (process.platform !== 'win32') return undefined
         try {
-            const { stdout } = await execAsync('reg query "HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows" /v Device', { windowsHide: true, timeout: 5000 })
-            return /Device\s+REG_SZ\s+([^,\r\n]+)/i.exec(stdout)?.[1]?.trim()
+            const { stdout } = await execAsync(`powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-CimInstance Win32_Printer -Filter 'Default=true').Name"`, { windowsHide: true, timeout: 10000 })
+            return stdout.trim() || undefined
         } catch {
             return undefined
         }

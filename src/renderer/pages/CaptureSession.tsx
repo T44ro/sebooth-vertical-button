@@ -646,21 +646,22 @@ function CaptureSession(): JSX.Element {
         // Initial beep
         playBeep(800, 150)
 
+        // Beeps and shutter stay out of the setCountdown updater: React may run an updater twice (two shutters)
+        let left = config.countdownDuration
         countdownRef.current = (window.setInterval as any)(() => {
-            setCountdown(prev => {
-                if (prev <= 1) {
-                    if (countdownRef.current) {
-                        clearInterval(countdownRef.current)
-                    }
-                    // Capture beep (higher pitch, longer duration)
-                    playBeep(1200, 300)
-                    triggerCaptureRef.current(slotIndex)
-                    return 0
+            left -= 1
+            setCountdown(left)
+            if (left <= 0) {
+                if (countdownRef.current) {
+                    clearInterval(countdownRef.current)
                 }
-                // Standard countdown beep
-                playBeep(800, 150)
-                return prev - 1
-            })
+                // Capture beep (higher pitch, longer duration)
+                playBeep(1200, 300)
+                triggerCaptureRef.current(slotIndex)
+                return
+            }
+            // Standard countdown beep
+            playBeep(800, 150)
         }, 1000)
     }, [config.countdownDuration, config.timerEnabled])
 
