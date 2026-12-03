@@ -4,6 +4,7 @@ import { URL } from 'url'
 import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
+import { listLocalStrips, localSessionsDir } from './SessionArchive'
 
 export interface RemotePrintRequest {
     imageData: string      // base64 data URL
@@ -37,7 +38,9 @@ export class RemotePrintService {
 
     public setServerUrl(url: string): void {
         // Normalize: remove trailing slash
-        this.serverUrl = url.replace(/\/+$/, '')
+        const next = url.replace(/\/+$/, '')
+        if (next !== this.serverUrl) this.syncedFolders.clear() // a different server has none of our sessions yet
+        this.serverUrl = next
     }
 
     /**
@@ -131,6 +134,48 @@ export class RemotePrintService {
             console.error('[RemotePrintService] flushPending error:', e)
         } finally {
             this.isFlushing = false
+        }
+    }
+
+    private syncedFolders = new Set<string>()
+    private isSyncing = false
+
+    /** Send finished strips the print server does not have yet, so the Loket can print any session. Best effort, a few per call. */
+    public async syncSessions(deviceName: string): Promise<void> {
+        if (this.isSyncing || !this.serverUrl) return
+        this.isSyncing = true
+        const server = this.serverUrl
+        try {
+            // A fresh strip is left for the next round: it may still be being written, and most get printed (= sent) right away
+            const strips = (await listLocalStrips(localSessionsDir(), this.syncedFolders))
+                .filter(s => Date.now() - s.createdAt > 20000)
+                .sort((a, b) => b.createdAt - a.createdAt)
+                .slice(0, 500)
+            if (!strips.length) return
+            const answer = await this.httpPost(`${server}/api/remote-print/missing`, { ids: strips.map(s => s.sessionId) }, 10000)
+            if (!Array.isArray(answer?.missing)) return
+            const missing = new Set<string>(answer.missing)
+            let sent = 0
+            for (const strip of strips) {
+                if (server !== this.serverUrl) return
+                if (missing.has(strip.sessionId)) {
+                    if (sent >= 5) continue
+                    const image = await fs.promises.readFile(strip.filePath)
+                    const result = await this.httpPost(`${server}/api/remote-print/session`, {
+                        sessionId: strip.sessionId,
+                        deviceName,
+                        createdAt: strip.createdAt,
+                        imageData: image.toString('base64')
+                    }, 15000)
+                    sent++
+                    if (!result?.success && result?.error !== 'INVALID') return // retry later; an invalid file never becomes valid
+                }
+                this.syncedFolders.add(strip.folder)
+            }
+        } catch (e) {
+            console.warn('[RemotePrintService] Session sync skipped:', (e as Error).message) // server offline or older version
+        } finally {
+            this.isSyncing = false
         }
     }
 

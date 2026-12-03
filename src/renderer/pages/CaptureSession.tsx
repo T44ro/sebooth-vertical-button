@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useFrameStore, useSessionStore, useAppConfig, useCameraStore } from '../stores'
 import { SessionTimer } from '../components/SessionTimer'
-import { useButtonHints, useRailStatus, useInputMode } from '../components/ButtonRail/ButtonRail'
+import { useButtonHints, useRailStatus, useInputMode, pressKey } from '../components/ButtonRail/ButtonRail'
 import { isWideView, toggleViewZoom } from '@shared/viewZoom'
 import { ConfirmBackHomeModal } from '../components/ConfirmBackHomeModal'
 import { CountdownBurst, SnapBurst } from '../components/CaptureArt/CaptureArt'
@@ -49,6 +49,8 @@ function CaptureSession(): JSX.Element {
     const [countdown, setCountdown] = useState(config.countdownDuration)
     const [currentSlotIndex, setCurrentSlotIndex] = useState(0)
     const [lastCapturedImage, setLastCapturedImage] = useState<string | null>(null)
+    // CSS that makes the shot right after the shutter look exactly like the live view (set per shot)
+    const [previewTransform, setPreviewTransform] = useState('scaleX(-1)')
     const [isLoadingCamera, setIsLoadingCamera] = useState(true)
     const [initTry, setInitTry] = useState(1) // shown on the loading overlay while init retries
     const [initRun, setInitRun] = useState(0) // bump to re-run the unified camera init ("Coba lagi")
@@ -769,10 +771,12 @@ function CaptureSession(): JSX.Element {
                     console.error('[CaptureSession] ❌ Native camera capture threw exception (possible timeout/hang):', e);
                 }
 
+                let fromWebcam = false
                 if (!dataUrl) {
                     if (config.cameraMode === 'mock') {
                         console.log('[CaptureSession] Camera mode is mock, capturing from webcam...');
                         dataUrl = captureFromWebcam();
+                        fromWebcam = !!dataUrl
                     }
                 }
 
@@ -789,6 +793,24 @@ function CaptureSession(): JSX.Element {
                 }
 
                 if (dataUrl) {
+                    // The shot shown after the shutter must look exactly like the live view: same turn, same mirror.
+                    const shot = dataUrl
+                    const rotation = config.cameraRotation || 0
+                    // Camera file: the browser already turned it upright from EXIF; the live view is mirrored
+                    let transform = 'scaleX(-1)'
+                    if (fromWebcam) {
+                        transform = 'none' // the canvas already drew it turned + mirrored like the live view
+                    } else if (rotation === 90 || rotation === 270) {
+                        const rawSideways = await new Promise<boolean>((resolve) => {
+                            const im = new Image()
+                            im.onload = () => resolve(im.naturalWidth > im.naturalHeight)
+                            im.onerror = () => resolve(false)
+                            im.src = shot
+                        })
+                        // No EXIF orientation in the file: still the sideways sensor frame, so use the live view's own CSS
+                        if (rawSideways) transform = `rotate(${rotation}deg) scaleX(-1)`
+                    }
+                    setPreviewTransform(transform)
                     setLastCapturedImage(dataUrl)
 
                     // Save photo to session store with video for Live Photo
@@ -1073,6 +1095,8 @@ function CaptureSession(): JSX.Element {
                 : cameraError ? { 3: { label: 'Coba lagi', primary: true, onScreen: true } } : {})
         })
     useRailStatus(`Foto ${shotNumber}/${captureSlots.length}`)
+    // Touch booth: a tap anywhere outside the controls takes the photo, through the same path as button 3
+    const tapToShoot = touch && captureState === 'idle' && cameraReady && !isConfirmModalOpen && !isAdjustPanelOpen
 
     // Early return only after every hook above (rules of hooks)
     if (!currentFrame) {
@@ -1093,6 +1117,9 @@ function CaptureSession(): JSX.Element {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            onClick={tapToShoot ? (e) => {
+                if (!(e.target as Element).closest('button, a, input, select, textarea, label')) pressKey(3)
+            } : undefined}
         >
             {/* Hidden canvas for webcam capture */}
             <canvas ref={canvasRef} style={{ display: 'none' }} />
@@ -1323,7 +1350,7 @@ function CaptureSession(): JSX.Element {
                                 animate={{ opacity: 1, y: 0 }}
                                 exit={{ opacity: 0 }}
                             >
-                                <span className="kiosk-title">{burstSaving ? 'Menyimpan foto...' : 'Terus bergerak!'}</span>
+                                <span className="kiosk-title">{burstSaving ? 'Menyimpan foto' : 'Terus bergerak'}</span>
                             </motion.div>
                         )}
                         {captureState === 'capturing' && !currentSession?.flipbook && (
@@ -1352,6 +1379,13 @@ function CaptureSession(): JSX.Element {
                                     src={lastCapturedImage}
                                     alt="Captured"
                                     className={styles.previewImage}
+                                    // Identical to the live view (see previewTransform); a turned image swaps its size limits
+                                    style={{
+                                        transform: previewTransform,
+                                        ...(previewTransform.startsWith('rotate') && viewfinderSize.width
+                                            ? { maxWidth: viewfinderSize.height * 0.98, maxHeight: viewfinderSize.width * 0.98 }
+                                            : {})
+                                    }}
                                 />
                                 <div className={styles.previewBadge}>
                                     Foto {captureSlots.findIndex(s => s.id === currentFrame.slots[currentSlotIndex]?.id) + 1} tersimpan

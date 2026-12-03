@@ -12,9 +12,11 @@ export class JanitorService {
     // We target Sebooth's heavy media folders
     const sessionsDir = path.join(documentsPath, 'Sebooth', 'Sessions');
     const offlineCacheDir = path.join(documentsPath, 'Sebooth', 'OfflineCache');
+    const boothSessionsDir = path.join(documentsPath, 'Sebooth', 'BoothSessions');
 
     this.sweepDirectory(sessionsDir);
     this.sweepDirectory(offlineCacheDir);
+    this.sweepDirectory(boothSessionsDir);
   }
 
   private sweepDirectory(dirPath: string) {

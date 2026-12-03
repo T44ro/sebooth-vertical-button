@@ -10,6 +10,8 @@ import { printQueueService } from './services/PrintQueueService'
 import sharp from 'sharp'
 import { getLanKey, sameKey } from './lib/lanKey'
 import { isGuardLocked } from './guard/runtime'
+import { stat } from 'fs/promises'
+import { boothStripsDir, listBoothStrips, listLocalStrips, localSessionsDir, saveBoothStrip, type SavedStrip } from './services/SessionArchive'
 
 // Never sent over HTTP; a value equal to SECRET_MASK in a POST means "unchanged".
 const SECRET_FIELDS = ['midtransServerKey', 'dokuSecretKey', 'queueWebhookSecret', 'adminPinHash'] as const
@@ -34,7 +36,7 @@ export function startLocalServer(port = 5050) {
     // LAN key gate: config, sessions, print admin, live view and /monitor need the key (or a loopback
     // caller with no foreign Origin, i.e. the kiosk window). Booth-to-booth print endpoints stay open.
     const lanKeyReady = getLanKey()
-    const LAN_OPEN = new Set(['/api/remote-print', '/api/remote-print/status', '/api/print/heartbeat'])
+    const LAN_OPEN = new Set(['/api/remote-print', '/api/remote-print/status', '/api/remote-print/missing', '/api/remote-print/session', '/api/print/heartbeat'])
     server.use(async (req, res, next) => {
         const key = await lanKeyReady
         const fromQuery = typeof req.query.k === 'string' ? req.query.k : ''
@@ -358,11 +360,45 @@ export function startLocalServer(port = 5050) {
         res.json({ success: true })
     })
 
-    server.get('/api/print/status', (req, res) => {
+    // Strips saved on this laptop or received from booths, whether or not they were ever printed
+    const savedStrips = new Map<string, SavedStrip>()
+    const loadSavedStrips = async (): Promise<SavedStrip[]> => {
+        const strips = [...await listLocalStrips(localSessionsDir()), ...await listBoothStrips(boothStripsDir())]
+        savedStrips.clear()
+        for (const s of strips) savedStrips.set(`session-${s.sessionId}`, s)
+        return [...savedStrips.values()]
+    }
+    const findSavedStrip = async (id: string): Promise<SavedStrip | undefined> => {
+        if (id.startsWith('session-') && !savedStrips.has(id)) await loadSavedStrips()
+        return savedStrips.get(id)
+    }
+    const findPrintable = async (id: string): Promise<{ filePath: string } | undefined> => printQueueService.findJob(id) || findSavedStrip(id)
+
+    server.get('/api/print/sessions', async (req, res) => {
+        try {
+            const deviceName = configService.getConfig().deviceName || 'Local'
+            const strips = await loadSavedStrips()
+            res.json(strips.filter(s => !printQueueService.hasSession(s.sessionId)).map(s => ({
+                id: `session-${s.sessionId}`,
+                sessionId: s.sessionId,
+                copies: 1,
+                status: 'SAVED',
+                createdAt: s.createdAt,
+                sourceDevice: s.sourceDevice || deviceName
+            })))
+        } catch (e) {
+            console.error('[Loket] Failed to list saved sessions:', e)
+            res.status(500).json({ error: 'Failed' })
+        }
+    })
+
+    server.get('/api/print/status', async (req, res) => {
         const config = configService.getConfig()
+        // A new session folder or a strip from a booth changes these, so the Loket knows when to refetch
+        const [local, booth] = await Promise.all([localSessionsDir(), boothStripsDir()].map(d => stat(d).then(s => s.mtimeMs, () => 0)))
         res.json({
             serverTime: Date.now(),
-            version: printQueueService.version,
+            version: `${printQueueService.version}-${local}-${booth}`,
             printServerEnabled: !!config.printServerEnabled,
             printerName: config.printerName || '',
             deviceName: config.deviceName || 'Print Server',
@@ -374,7 +410,7 @@ export function startLocalServer(port = 5050) {
     // Small cached thumbnails so a phone can scroll hundreds of strips
     const thumbCache = new Map<string, Buffer>()
     server.get('/api/print/jobs/:id/thumb', async (req, res) => {
-        const job = printQueueService.findJob(req.params.id)
+        const job = await findPrintable(req.params.id)
         if (!job || !existsSync(job.filePath)) return res.status(404).end()
         try {
             let buf = thumbCache.get(job.filePath)
@@ -389,14 +425,35 @@ export function startLocalServer(port = 5050) {
         }
     })
 
-    server.get('/api/print/jobs/:id/image', (req, res) => {
-        const job = printQueueService.findJob(req.params.id)
+    server.get('/api/print/jobs/:id/image', async (req, res) => {
+        const job = await findPrintable(req.params.id)
         if (!job || !existsSync(job.filePath)) return res.status(404).end()
         res.sendFile(job.filePath)
     })
 
+    // Sheet count from the Loket (1-20); undefined when not sent, null when invalid
+    const sheetsFrom = (body: { copies?: unknown } | undefined): number | undefined | null => {
+        if (body?.copies === undefined) return undefined
+        const n = Number(body.copies)
+        return Number.isInteger(n) && n >= 1 && n <= 20 ? n : null
+    }
+
     server.post('/api/print/jobs/:id/reprint', (req, res) => {
-        const job = printQueueService.reprint(req.params.id)
+        const copies = sheetsFrom(req.body)
+        if (copies === null) { res.status(400).json({ success: false, error: 'copies must be 1-20' }); return }
+        const job = printQueueService.reprint(req.params.id, copies)
+        res.status(job ? 200 : 404).json({ success: !!job, data: job })
+    })
+
+    server.post('/api/print/jobs/:id/extra', async (req, res) => {
+        const copies = sheetsFrom(req.body)
+        if (!copies) { res.status(400).json({ success: false, error: 'copies must be 1-20' }); return }
+        let job = printQueueService.printExtra(req.params.id, copies)
+        const strip = job ? undefined : await findSavedStrip(req.params.id)
+        if (strip && existsSync(strip.filePath)) {
+            const config = configService.getConfig()
+            job = printQueueService.addJob(strip.sessionId, strip.filePath, config.printerName || 'Print to PDF', copies, strip.sourceDevice || config.deviceName)
+        }
         res.status(job ? 200 : 404).json({ success: !!job, data: job })
     })
 
@@ -430,7 +487,7 @@ export function startLocalServer(port = 5050) {
             const stripPath = join(sessionPath, photoStrip)
             
             // Send into queue service
-            printQueueService.addJob(sessionId, stripPath, 'Print to PDF', 1)
+            printQueueService.addJob(sessionId, stripPath, configService.getConfig().printerName || 'Print to PDF', 1)
 
             // Immediately return success
             res.json({ success: true, message: 'Print job queued in the background!' })
@@ -463,7 +520,7 @@ export function startLocalServer(port = 5050) {
             }
 
             // Clients resend until they get a reply, so the same session may arrive twice
-            const existing = sessionId ? printQueueService.findActiveBySession(sessionId) : undefined
+            const existing = sessionId ? printQueueService.findActiveBySession(sessionId, boothStripsDir()) : undefined
             if (existing) {
                 return res.json({ success: true, jobId: existing.id, duplicate: true })
             }
@@ -496,6 +553,26 @@ export function startLocalServer(port = 5050) {
         } catch (error: any) {
             console.error('[RemotePrint] Error processing remote print job:', error)
             res.status(500).json({ success: false, error: error.message || 'Internal server error' })
+        }
+    })
+
+    // Booths ask which of their finished sessions are not here yet, then send those strips (RemotePrintService.syncSessions)
+    server.post('/api/remote-print/missing', async (req, res) => {
+        if (!configService.getConfig().printServerEnabled) return res.status(403).json({ success: false })
+        const ids: unknown = req.body?.ids
+        if (!Array.isArray(ids) || ids.length > 500) return res.status(400).json({ success: false })
+        const have = new Set((await listBoothStrips(boothStripsDir())).map(s => s.sessionId))
+        res.json({ success: true, missing: ids.filter(id => typeof id === 'string' && !have.has(id) && !printQueueService.hasSession(id)) })
+    })
+
+    server.post('/api/remote-print/session', async (req, res) => {
+        if (!configService.getConfig().printServerEnabled) return res.status(403).json({ success: false })
+        try {
+            const ok = await saveBoothStrip(boothStripsDir(), req.body || {})
+            res.status(ok ? 200 : 400).json(ok ? { success: true } : { success: false, error: 'INVALID' })
+        } catch (e) {
+            console.error('[RemotePrint] Failed to store session strip:', e)
+            res.status(500).json({ success: false, error: 'Failed to store' })
         }
     })
 

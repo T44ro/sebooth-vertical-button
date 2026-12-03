@@ -393,7 +393,7 @@ function PaymentGateway(): JSX.Element {
                                     onClick={createOrder}
                                     disabled={isCreatingOrder}
                                 >
-                                    {isCreatingOrder ? 'Menyiapkan QRIS...' : 'Bayar Sekarang'}
+                                    {isCreatingOrder ? 'Menyiapkan QRIS' : 'Bayar Sekarang'}
                                 </button>
                             )}
                         </div>
@@ -404,7 +404,7 @@ function PaymentGateway(): JSX.Element {
                             {isCreatingOrder && (
                                 <div className={styles.loadingDisplay}>
                                     <div className={styles.spinnerLarge}></div>
-                                    <h3>Mendownload Kode QRIS...</h3>
+                                    <h3>Mengunduh kode QRIS</h3>
                                     <p>Mohon tunggu sebentar, sistem sedang menyiapkan kode pembayaran Anda.</p>
                                 </div>
                             )}
@@ -443,8 +443,8 @@ function PaymentGateway(): JSX.Element {
                             {payment.status === 'success' && (
                                 <div className={styles.successDisplay}>
                                     <span className={styles.successIcon}></span>
-                                    <h3>Pembayaran Berhasil!</h3>
-                                    <p>Mengalihkan ke sesi foto...</p>
+                                    <h3>Pembayaran berhasil</h3>
+                                    <p>Lanjut ke sesi foto</p>
                                 </div>
                             )}
 

@@ -1,0 +1,172 @@
+{
+  "meta": {
+    "name": "Sebooth kiosk, current (poster royal blue + cartoon sticker)",
+    "description": "Design DNA extracted from src/renderer as of November 2026. Colors on Landing measured from a 1080x1920 portrait screenshot with design-dna measure-colors.mjs; the rest read from CSS/TSX.",
+    "source_references": [
+      "Landing portrait screenshot (dev server, 1080x1920)",
+      "src/renderer/styles/global.css",
+      "src/renderer/styles/brand.css",
+      "src/renderer/components/brand/AmbientArt.tsx",
+      "src/renderer/components/CaptureArt/CaptureArt.module.css",
+      "genjutsu design-audit tells scan of src/renderer"
+    ],
+    "created_at": "2026-11-22"
+  },
+  "design_system": {
+    "color": {
+      "palette_type": "complementary (saturated blue vs orange)",
+      "primary": { "hex": "#1d43c4", "role": "page background on every kiosk page (.kiosk-art, .kiosk)" },
+      "secondary": { "hex": "#00113a", "role": "ink: outlines, hard shadows, button rail" },
+      "accent": { "hex": "#ff4500", "role": "logo, button 3 badge, CTA, rail edge line, ambient blobs" },
+      "neutral": {
+        "scale": ["#ffffff", "#eef2ff", "#e0e6f8", "#7c87a3", "#33415c", "#00113a"],
+        "usage": "white for titles and sticker cards on blue; navy ink for outlines and text on white cards"
+      },
+      "semantic": { "success": "#1f9d68", "warning": "#f5a400", "error": "#e5484d", "info": "#1d43c4" },
+      "surface": { "background": "#1d43c4", "card": "#ffffff", "elevated": "#ffffff with 8px hard ink shadow" },
+      "contrast_strategy": "high contrast, white on saturated blue; orange used both as text and as fill",
+      "measurement": { "k": 8, "sampling": { "method": "deterministic_stratified", "max_pixels": 160000, "sampled_pixels": 160000 } },
+      "measured_palette": [
+        { "hex": "#2245c2", "coverage": 0.3821, "role": "background" },
+        { "hex": "#4951ae", "coverage": 0.2186, "role": "blob blend over blue" },
+        { "hex": "#04133a", "coverage": 0.1572, "role": "button rail" },
+        { "hex": "#6c4e84", "coverage": 0.1162, "role": "blob blend, reads as purple" },
+        { "hex": "#f96c0b", "coverage": 0.0406, "role": "accent" },
+        { "hex": "#a45a4e", "coverage": 0.0401, "role": "blob blend, muddy brown" },
+        { "hex": "#f7f8fa", "coverage": 0.0345, "role": "text" },
+        { "hex": "#b2aec3", "coverage": 0.0105, "role": "unassigned" }
+      ]
+    },
+    "typography": {
+      "type_scale": {
+        "display": { "size": "132px (Landing title)", "weight": "400 (Bayon has one weight)", "line_height": "0.95", "tracking": "0.02em" },
+        "heading_1": { "size": "40px", "weight": "400 Bayon", "line_height": "0.95", "tracking": "0.02em" },
+        "heading_2": { "size": "30 to 34px", "weight": "800 to 900 Hanken", "line_height": "1.1", "tracking": "-0.02em" },
+        "heading_3": { "size": "18px", "weight": "800", "line_height": "1.2", "tracking": "0" },
+        "body": { "size": "15 to 16px", "weight": "600 to 700", "line_height": "1.4", "tracking": "0" },
+        "body_small": { "size": "14px", "weight": "600", "line_height": "1.4", "tracking": "0" },
+        "caption": { "size": "10 to 11px", "weight": "700", "line_height": "1.2", "tracking": "0" },
+        "overline": { "size": "about 20px (PHOTOBOOTH label in logo)", "weight": "700", "line_height": "1", "tracking": "very wide" }
+      },
+      "font_families": { "heading": "Bayon", "body": "Hanken Grotesk", "mono": "monospace (admin only)" },
+      "font_style_notes": "condensed all-caps poster display with a hard ink drop shadow; body in a grotesque mostly at 800 to 900. 104 rules at weight 800/900, 265 font sizes in literal px, smallest text 10px on a 1080x1920 kiosk"
+    },
+    "spacing": {
+      "base_unit": "4px tokens exist (--spacing-*) but most pages use literal px",
+      "scale": [4, 8, 16, 24, 32],
+      "content_density": "comfortable",
+      "section_rhythm": "centered single stack per page; no shared rhythm between pages"
+    },
+    "layout": {
+      "grid_system": "full-screen single column stage plus fixed right button rail (165px) in portrait; touch dock in landscape",
+      "max_content_width": "viewport minus --rail-w",
+      "columns": "1",
+      "gutter": "per page",
+      "breakpoints": ["body.app-portrait 1080x1920", "body.app-landscape about 1530x893 at 125% scaling"],
+      "alignment_tendency": "centered"
+    },
+    "shape": {
+      "border_radius": { "small": "8px", "medium": "var(--radius-md) 12px", "large": "24px (--sticker-radius)", "pill": "9999px, 51 uses" },
+      "border_usage": "bold borders, 4px ink outline on stickers",
+      "divider_style": "none"
+    },
+    "elevation": {
+      "shadow_style": "two systems at once: hard drop (0 8px 0 ink) and soft colored clay shadows",
+      "levels": { "low": "0 5px 0 #00113a", "medium": "0 8px 0 #00113a", "high": "0 24px 56px rgba(0,17,58,.18)" },
+      "depth_cues": "hard offset shadows, colored glow shadows, backdrop blur on 10 modals and panels"
+    },
+    "iconography": { "style": "inline SVG cartoon, flat fill with ink outline", "stroke_weight": "thick (4px ink)", "size_scale": "per component", "preferred_set": "custom (CaptureArt, mascot)" },
+    "motion": {
+      "easing": "12 distinct easings; linear x47, ease-in-out x13, several overshoot curves (0.34,1.56,...)",
+      "duration_scale": { "micro": "150 to 200ms", "normal": "300 to 500ms", "macro": "1600 to 6000ms loops" },
+      "entrance_pattern": "framer-motion springs (stiffness 200 to 320) under AnimatePresence, plus bouncy CSS keyframes",
+      "exit_pattern": "AnimatePresence exits (56 uses)",
+      "philosophy": "playful bouncy; 25 distinct durations, 39 infinite animations"
+    },
+    "components": {
+      "button_style": "white or orange pill sticker, 4px ink outline, hard drop shadow",
+      "input_style": "admin only",
+      "card_style": "white sticker card, ink outline, 24px radius, hard shadow",
+      "navigation_pattern": "physical buttons 1/2/3 with labels on a fixed right rail; touch dock in landscape",
+      "modal_style": "blurred dim backdrop + sticker card",
+      "list_style": "horizontal carousel of frames",
+      "component_notes": "rail is the most visible chrome: navy column with an orange edge line and orange number badges"
+    }
+  },
+  "design_style": {
+    "aesthetic": {
+      "mood": ["cheerful", "loud", "festive", "kid-friendly"],
+      "visual_metaphor": "event poster with cartoon stickers and a camera mascot",
+      "era_influence": "2020s flat cartoon / sticker UI",
+      "genre": "playful event app",
+      "personality_traits": ["enthusiastic", "noisy", "friendly"],
+      "adjectives": ["bold", "saturated", "bouncy", "all-caps"]
+    },
+    "visual_language": {
+      "complexity": "moderate to busy",
+      "ornamentation": "high: ambient blobs, looping mascot art, film roll, flash pops",
+      "whitespace_usage": "large empty blue fields around a centered stack",
+      "visual_weight_distribution": "center-heavy",
+      "focal_strategy": "one sticker CTA per screen, competing with ambient motion",
+      "contrast_level": "very high, everywhere",
+      "texture_usage": "none"
+    },
+    "composition": {
+      "hierarchy_method": "everything uppercase at large size; hierarchy flattened",
+      "balance_type": "symmetric",
+      "flow_direction": "top to bottom, centered",
+      "grouping_strategy": "sticker cards",
+      "negative_space_role": "filled by ambient blobs"
+    },
+    "imagery": {
+      "photo_treatment": "raw camera frames inside sticker borders",
+      "illustration_style": "flat 2D cartoon with ink outline",
+      "graphic_elements": "camera mascot with logo eyes, film strip, flash burst",
+      "pattern_usage": "mascot motif in background",
+      "image_shape": "rounded rectangle"
+    },
+    "interaction_feel": {
+      "feedback_style": "bouncy press, hard shadow shrink",
+      "hover_behavior": "touch only; scale bumps",
+      "transition_personality": "springy, overshooting",
+      "loading_style": "spinning and bobbing mascot loops",
+      "microinteraction_density": "high"
+    },
+    "brand_voice_in_ui": {
+      "tone": "MC at a party",
+      "formality": "very casual",
+      "cta_style": "exclamations: Cekrek!, Taraa, hasilnya!, Siap? Senyum!",
+      "empty_state_approach": "shouted title (BELUM ADA FRAME) + orange pill",
+      "error_tone": "casual"
+    }
+  },
+  "visual_effects": {
+    "overview": {
+      "effect_intensity": "medium",
+      "performance_tier": "medium: 30fps canvas loop on Landing plus many CSS loops",
+      "fallback_strategy": "reduced-motion guards in 10 places",
+      "primary_technology": "Canvas 2D + CSS keyframes + framer-motion"
+    },
+    "background_effects": {
+      "type": "aurora blobs",
+      "description": "three radial color blobs drifting over the royal blue Landing (AmbientArt, admin configurable)",
+      "technology": "Canvas 2D, RENDER_SCALE 0.6, 30fps",
+      "params": { "color_palette": ["#ff4500", "#fe6b00", "#5b8cff"], "speed": "1", "density": "3 blobs", "opacity": "0.85 (0.35 over live camera)", "blend_mode": "normal; blending orange over blue yields #6c4e84 purple and #a45a4e brown" }
+    },
+    "particle_systems": { "enabled": false, "type": "none", "description": "none", "technology": "none", "params": { "count": "0", "shape": "none", "size_range": "none", "movement_pattern": "none", "color_behavior": "none", "interaction": "none", "spawn_area": "none" } },
+    "3d_elements": { "enabled": false, "type": "none", "description": "none", "technology": "none", "params": { "renderer": "none", "lighting": "none", "camera": "none", "materials": "none", "geometry": "none", "post_processing": "none", "interaction_model": "none" } },
+    "shader_effects": { "enabled": false, "type": "none", "description": "LUT filters are applied in main process, not as UI effects", "technology": "none", "params": { "uniforms": "none", "vertex_manipulation": "none", "fragment_output": "none", "noise_type": "none", "distortion": "none" } },
+    "scroll_effects": {
+      "parallax": { "enabled": false, "layers": "0", "depth_range": "none", "speed_curve": "none" },
+      "scroll_triggered_animations": { "enabled": false, "trigger_points": "none", "animation_type": "none", "scrub_behavior": "none" },
+      "scroll_morphing": { "enabled": false, "description": "kiosk pages do not scroll" }
+    },
+    "text_effects": { "type": "hard drop shadow on display text", "description": ".kiosk-title text-shadow 0.045em 0.055em 0 ink", "technology": "CSS", "params": { "split_strategy": "none", "animation_per_unit": "none", "stagger": "none", "effect_style": "cartoon offset" } },
+    "cursor_effects": { "enabled": false, "type": "none", "description": "kiosk, no cursor", "params": { "shape": "none", "size": "none", "blend_mode": "none", "trail": "none", "interaction_zone": "none" } },
+    "image_effects": { "type": "mirror + rotation of camera feed", "description": "functional transforms only", "technology": "CSS transform", "params": { "filter_pipeline": "LUT in main", "hover_transform": "none", "reveal_animation": "spring scale-in", "distortion_type": "none" } },
+    "glassmorphism_neumorphism": { "enabled": true, "style": "glass backdrop on modals", "params": { "blur_radius": "5 to 10px", "transparency": "dim navy", "border_treatment": "ink outline on card", "shadow_type": "hard drop", "light_source_angle": "straight down" } },
+    "canvas_drawings": { "enabled": true, "type": "ambient blobs", "description": "AmbientArt aurora/shapes/waves styles", "technology": "Canvas 2D", "params": { "draw_method": "radial gradients", "animation_loop": "requestAnimationFrame capped at 30fps", "color_scheme": "admin palettes Sebooth/Senja/Laut/Malam/Putih", "responsiveness": "fills stage", "interaction": "none" } },
+    "svg_animations": { "enabled": true, "type": "looping cartoon scenes", "description": "CaptureArt: bob, glance, spin, wiggle, flip, film roll, print-out, LED, flash pop; all infinite", "params": { "animation_method": "CSS keyframes on SVG groups", "path_morphing": "none", "stroke_animation": "none", "filter_effects": "none" } },
+    "composite_notes": "The ambient blobs are the main source of the cheap feel: their blend over royal blue produces the purple the brand rules forbid. Ornament is spread across the chrome (rail edge, blobs, mascot loops) instead of being saved for the photo, which is the product."
+  }
+}

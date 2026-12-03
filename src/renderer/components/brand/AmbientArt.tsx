@@ -10,7 +10,7 @@ export type { AmbientArtSettings, AmbientStyle }
  */
 
 export const DEFAULT_AMBIENT_ART: AmbientArtSettings = {
-    enabled: true,
+    enabled: false,
     style: 'aurora',
     colors: ['#ff4500', '#fe6b00', '#5b8cff'],
     opacity: 0.85,

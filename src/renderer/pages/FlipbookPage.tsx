@@ -134,7 +134,7 @@ function FlipbookPage(): JSX.Element | null {
                     <>
                         <h1 className={`kiosk-title ${styles.title}`}>Flipbook kamu</h1>
                         <p className={styles.lead}>
-                            {status === 'building' ? 'Menyusun halaman...' : `${pages} halaman siap dicetak.`}
+                            {status === 'building' ? 'Menyusun halaman' : `${pages} halaman siap dicetak.`}
                         </p>
                         {error && <p className={styles.lead}>{error}</p>}
                         <button className={styles.printCue} onClick={handlePrint} disabled={status !== 'ready'}>

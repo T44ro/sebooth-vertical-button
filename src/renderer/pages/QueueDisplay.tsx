@@ -353,7 +353,7 @@ function QueueDisplay(): JSX.Element {
             <div className={`${styles.connectionBanner} ${isConnected ? styles.connected : styles.disconnected}`}>
                 {isConnected
                     ? `Terhubung ke ${queueStatus?.event?.name || 'Event'}`
-                    : `${connectionError || 'Menghubungkan ke server...'}`
+                    : `${connectionError || 'Menghubungkan ke server'}`
                 }
             </div>
 
@@ -471,7 +471,7 @@ function QueueDisplay(): JSX.Element {
                             whileHover={{ scale: 1.02 }}
                             whileTap={{ scale: 0.98 }}
                         >
-                            {isStartingSession ? 'Memulai...' : 'Mulai sesi foto'}
+                            {isStartingSession ? 'Memulai' : 'Mulai sesi foto'}
                         </motion.button>
                     </motion.div>
                 )}
@@ -595,7 +595,6 @@ function QueueDisplay(): JSX.Element {
                 )}
             </AnimatePresence>
 
-            <div className={styles.version}>v1.0.0 • Queue Mode</div>
         </motion.div>
     )
 }

@@ -8,7 +8,7 @@ import styles from './OutputPage.module.css'
 import { useEmitOnChange, emitMascot } from '../lib/mascotEvents'
 import { useElementSize } from '../lib/useElementHeight'
 import { useButtonHints, useInputMode } from '../components/ButtonRail/ButtonRail'
-import { useSwipe } from '../lib/useSwipe'
+import { useSwipe, swipeTap } from '../lib/useSwipe'
 import { buildComposite, buildGifFrames, buildSaveParams, getPhotoForSlot, getQRUrl } from '../lib/composite'
 import Lottie from 'lottie-react'
 import PA22Animation from '../assets/PA22.json'
@@ -265,7 +265,7 @@ function OutputPage(): JSX.Element | null {
             ) : (
                 <div className={styles.loadingMedia}>
                     <div className={styles.mediaSpinner} />
-                    <span>Memproses Photostrip...</span>
+                    <span>Memproses photostrip</span>
                 </div>
             )
         }
@@ -284,7 +284,7 @@ function OutputPage(): JSX.Element | null {
             ) : (
                 <div className={styles.loadingMedia}>
                     <div className={styles.mediaSpinner} />
-                    <span>Memproses GIF...</span>
+                    <span>Memproses GIF</span>
                 </div>
             )
         }
@@ -436,7 +436,7 @@ function OutputPage(): JSX.Element | null {
                             loop={true}
                             style={{ width: 360, height: 360, marginBottom: 'var(--spacing-xl)' }}
                         />
-                        <p>{isUploading ? 'Uploading to Cloud...' : 'Processing Magic...'}</p>
+                        <p>{isUploading ? 'Mengunggah hasil' : 'Menyiapkan hasil'}</p>
                         {uploadStatus && <p className={styles.statusSubtext}>{uploadStatus}</p>}
                     </motion.div>
                 )}
@@ -445,7 +445,7 @@ function OutputPage(): JSX.Element | null {
             {/* Main Header Title */}
             <div className={styles.header}>
                 <h2>Sesi Foto Selesai</h2>
-                <p>Lihat & Review Hasil Media Anda</p>
+                <p>Lihat semua hasil sesi kamu</p>
             </div>
 
             {/* 3D Infinite Circular Sliding Carousel */}
@@ -495,7 +495,7 @@ function OutputPage(): JSX.Element | null {
                                         setActiveIndex(idx)
                                     }
                                 }}
-                                onTap={touch ? () => { if (!isCenter) setActiveIndex(idx) } : undefined}
+                                onTap={touch ? swipeTap(() => { if (!isCenter) setActiveIndex(idx) }) : undefined}
                             >
                                 {/* Header Title at Top of Output File Item */}
                                 <div className={styles.cardItemHeader}>
