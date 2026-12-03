@@ -55,7 +55,8 @@
     position: relative;
     width: 100%;
     height: 100%;
-    padding-top: calc(var(--top-chip-top) + var(--top-chip-h) + 16px);
+    /* room for the 80px prominent timer (SessionTimer) + gap */
+    padding-top: calc(var(--top-chip-top) + 80px + 16px);
 }
 
 /* Takes the height left under the top bar; the viewfinder sizes itself from it (cq units) */
@@ -557,27 +558,94 @@
     .readyKey { animation: none; }
 }
 
+/* Guest buttons, top left. Centred on the 80px timer row (56px chips: +12px). */
 .operatorBar {
     position: fixed;
-    top: var(--top-chip-top);
+    top: calc(var(--top-chip-top) + 12px);
     left: 24px;
     z-index: 100;
     display: flex;
-    gap: 10px;
+    align-items: center;
+    gap: 12px;
 }
 
-/* Same height as the SessionTimer chip so the top bar reads as one row */
+/* Progress + operator gear, top right of the stage (left of the button rail) */
+.statusBar {
+    position: fixed;
+    top: calc(var(--top-chip-top) + 12px);
+    right: calc(var(--rail-w) + 24px);
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+/* Operator gear: same 56px height, ghost so it never competes with the guest buttons */
+.gearBtn {
+    width: var(--top-chip-h);
+    height: var(--top-chip-h);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    color: rgba(255, 255, 255, 0.85);
+    background: rgba(0, 17, 58, 0.35);
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    border-radius: 50%;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform var(--transition-fast);
+}
+
+.gearBtn svg {
+    width: 24px;
+    height: 24px;
+}
+
+.gearBtn:active {
+    transform: scale(0.96);
+}
+
+.gearBtn:focus-visible {
+    outline: 3px solid #FFFFFF;
+    outline-offset: 3px;
+}
+
+.gearOpen {
+    color: var(--brand-ink);
+    background: #FFFFFF;
+    border-color: var(--brand-ink);
+}
+
+/* Top bar chips: one height (same as the SessionTimer), one type size, two roles.
+   Buttons you can tap = white sticker pill; read-only status = ink pill (.progressChip, timer). */
 .operatorBtn {
     height: var(--top-chip-h);
     display: inline-flex;
     align-items: center;
-    padding: 0 20px;
-    font-size: 15px;
-    font-weight: 700;
-    color: rgba(255, 255, 255, 0.7);
-    background: rgba(0, 17, 58, 0.5);
-    border: 1px solid rgba(255, 255, 255, 0.2);
+    justify-content: center;
+    padding: 0 24px;
+    font-family: var(--font-family);
+    font-size: 17px;
+    font-weight: 800;
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--brand-ink);
+    background: #FFFFFF;
+    border: 3px solid var(--brand-ink);
     border-radius: var(--radius-full);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform var(--transition-fast);
+}
+
+.operatorBtn:active {
+    transform: scale(0.96);
+}
+
+.operatorBtn:focus-visible {
+    outline: 3px solid #FFFFFF;
+    outline-offset: 3px;
 }
 
 /* ── Review popup: cartoon sticker skin (overrides the clay look above) ── */
@@ -642,22 +710,22 @@
     box-shadow: 0 0 0 5px var(--brand-ink);
 }
 
-/* Touch mode: progress shown in the top bar (no rail to carry it) */
-/* Default / wide view pill (touch booth only; the button booth uses physical button 2) */
+/* Default / wide view toggle (touch booth only; the button booth uses physical button 2): a normal chip,
+   56px tall is already a comfortable touch target and keeps the bar one row */
 .viewToggle {
-    color: #FFFFFF;
-    cursor: pointer;
+    min-width: 168px;
 }
 
-/* LANDSCAPE (touch booth) ONLY: guests switch wide view mid-session, so a bigger target (scales with screen height) */
-:global(body.app-landscape) .viewToggle {
-    height: clamp(64px, 8vh, 88px);
-    padding: 0 clamp(24px, 3vh, 36px);
-    font-size: clamp(18px, 2.4vh, 24px);
-}
-
+/* Touch mode: progress shown in the top bar (no rail to carry it). Read-only, so no button look. */
 .progressChip {
     background: var(--brand-ink);
     color: #FFFFFF;
-    font-weight: 900;
+    border-color: rgba(255, 255, 255, 0.18);
+    border-width: 2px;
+    font-variant-numeric: tabular-nums;
+    cursor: default;
+}
+
+.progressChip:active {
+    transform: none;
 }

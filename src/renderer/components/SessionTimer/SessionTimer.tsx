@@ -7,9 +7,11 @@ interface SessionTimerProps {
     onTimeout: () => void
     enabled: boolean
     label?: string
+    // Capture page: big chip centred on the stage that turns orange in the last minute, so guests notice it
+    prominent?: boolean
 }
 
-export function SessionTimer({ duration, onTimeout, enabled, label = 'Session' }: SessionTimerProps): JSX.Element | null {
+export function SessionTimer({ duration, onTimeout, enabled, label = 'Session', prominent = false }: SessionTimerProps): JSX.Element | null {
     const [timeLeft, setTimeLeft] = useState(duration)
     const [isWarning, setIsWarning] = useState(false)
     const onTimeoutRef = useRef(onTimeout)
@@ -42,10 +44,12 @@ export function SessionTimer({ duration, onTimeout, enabled, label = 'Session' }
         return () => clearInterval(interval)
     }, [enabled])
 
-    // Warning when < 10 seconds
+    // Warning (orange) in the last 10 s, or the last minute when prominent; it pulses in the last 10 s
+    const warnAt = prominent ? 60 : 10
     useEffect(() => {
-        setIsWarning(timeLeft <= 10 && timeLeft > 0)
-    }, [timeLeft])
+        setIsWarning(timeLeft <= warnAt && timeLeft > 0)
+    }, [timeLeft, warnAt])
+    const isUrgent = timeLeft <= 10 && timeLeft > 0
 
     // Reset timer function (can be called from parent via ref if needed)
     const resetTimer = useCallback(() => {
@@ -64,7 +68,9 @@ export function SessionTimer({ duration, onTimeout, enabled, label = 'Session' }
     return (
         <AnimatePresence>
             <motion.div
-                className={`${styles.timerOverlay} ${isWarning ? styles.warning : ''}`}
+                className={`${styles.timerOverlay} ${prominent ? styles.prominent : ''} ${isWarning ? styles.warning : ''} ${isUrgent ? styles.urgent : ''}`}
+                role="timer"
+                aria-label={`${label} ${formatTime(timeLeft)}`}
                 initial={{ opacity: 0, y: -50 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -50 }}
