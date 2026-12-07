@@ -30,6 +30,19 @@ process.on('unhandledRejection', (reason, promise) => {
 
 let mainWindow: BrowserWindow | null = null
 
+// One copy only: two copies share one Booth Guard identity, their request counters collide and the
+// server locks the booth as a clone ("identitas ganda"). A second launch just brings this window forward.
+if (!app.requestSingleInstanceLock()) {
+    app.exit(0)
+} else {
+    app.on('second-instance', () => {
+        if (!mainWindow) return
+        if (mainWindow.isMinimized()) mainWindow.restore()
+        mainWindow.show()
+        mainWindow.focus()
+    })
+}
+
 function createWindow(): void {
     mainWindow = new BrowserWindow({
         width: 1920,
