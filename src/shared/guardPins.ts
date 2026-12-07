@@ -36,7 +36,7 @@ export const RECOVERY_PUBLIC_KEYS: string[] = ['MCowBQYDK2VwAyEAAe06+8lzuFnBPeKc
 /** Remote update feed (must match build.publish[0].url in package.json) and the release signing key.
  *  RELEASE_PUBLIC_KEY <- `node scripts/publish-release.mjs keygen <file>`; empty = remote update refused. */
 export const UPDATE_FEED_URL = 'https://storage.googleapis.com/sebooth-media-konser/releases/win'
-export const RELEASE_PUBLIC_KEY = ''
+export const RELEASE_PUBLIC_KEY = 'MCowBQYDK2VwAyEA3i2+QfXql+0F4JAFAx7x1AzYYiTQK3xBoDYUz7hfdzw='
 
 export const GUARD_ENABLED = !!SERVER_PUBLIC_KEY && OWNER_KEYS.length + RECOVERY_PUBLIC_KEYS.length > 0
 
