@@ -13,6 +13,8 @@ static class DnpStatus
     [DllImport("cspstat64.dll")] static extern int SetPrinterFilter(int filter);
     [DllImport("cspstat64.dll")] static extern int GetStatus(int index);
     [DllImport("cspstat64.dll")] static extern int GetMediaCounter(int index);
+    // Counter includes a margin (DS-RX1: 50, a fresh 700 roll reads 750); printable = media - offset.
+    [DllImport("cspstat64.dll")] static extern int GetMediaCountOffset(int index);
 
     static int Main()
     {
@@ -24,7 +26,7 @@ static class DnpStatus
         for (int i = 0; i < count && i < 10; i++)
         {
             if (i > 0) sb.Append(',');
-            sb.AppendFormat("{{\"index\":{0},\"type\":{1},\"status\":{2},\"media\":{3}}}", i, buf[i * 2], GetStatus(i), GetMediaCounter(i));
+            sb.AppendFormat("{{\"index\":{0},\"type\":{1},\"status\":{2},\"media\":{3},\"offset\":{4}}}", i, buf[i * 2], GetStatus(i), GetMediaCounter(i), GetMediaCountOffset(i));
         }
         Console.WriteLine(sb.Append(']').ToString());
         return 0;
