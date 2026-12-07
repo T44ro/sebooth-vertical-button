@@ -25,8 +25,15 @@ export function verifyReleaseSignature(releasePublicKeyB64: string, version: str
     }
 }
 
-export const BOOTH_ACTIONS = ['approve', 'lock', 'unlock', 'revoke', 'set_config', 'restart', 'update'] as const
+export const BOOTH_ACTIONS = ['approve', 'lock', 'unlock', 'revoke', 'set_config', 'restart', 'update', 'grant_session', 'end_session', 'camera_settings', 'test_capture', 'install_frame'] as const
 export type BoothAction = (typeof BOOTH_ACTIONS)[number]
+
+// Owner "login once per booth": a passkey-signed grant_session pins a browser-held P-256 key on this booth until
+// it expires. Everyday actions may then be signed by that key; approve/lock/unlock/revoke/update/grant stay passkey-only.
+export const SESSION_SIG_PREFIX = 'SEBOOTH-SESSION-V1'
+export const SESSION_MAX_MS = 12 * 60 * 60 * 1000
+export const SESSION_ACTIONS: readonly BoothAction[] = ['set_config', 'restart', 'end_session', 'camera_settings', 'test_capture', 'install_frame']
+export interface SessionGrant { publicKey: string; expiresAt: number } // publicKey: SPKI DER base64
 
 export interface BoothCommand {
     v: 1
@@ -50,6 +57,7 @@ export interface OwnerKeyPin {
 export type OwnerAssertion =
     | { type: 'passkey'; credentialId: string; authenticatorData: string; clientDataJSON: string; signature: string }
     | { type: 'recovery'; signature: string }
+    | { type: 'session'; publicKey: string; signature: string } // signature: base64url IEEE-P1363 ECDSA-SHA256
 
 export function canonicalJSON(value: unknown): string {
     if (value === null || typeof value !== 'object') return JSON.stringify(value)
@@ -84,8 +92,18 @@ export function commandChallenge(cmd: BoothCommand): string {
 }
 
 /** Returns null when `a` is a valid owner signature over `cmd`, else the reason it is not. */
-export function verifyOwnerAssertion(cmd: BoothCommand, a: OwnerAssertion, pins: OwnerKeyPin[], recoveryKeys: string[]): string | null {
+export function verifyOwnerAssertion(cmd: BoothCommand, a: OwnerAssertion, pins: OwnerKeyPin[], recoveryKeys: string[], grants: SessionGrant[] = []): string | null {
     try {
+        if (a?.type === 'session') {
+            if (!SESSION_ACTIONS.includes(cmd.action)) return 'this action needs the owner passkey'
+            const grant = grants.find((g) => g.publicKey === a.publicKey)
+            if (!grant) return 'no session for this key'
+            if (grant.expiresAt < Date.now()) return 'session expired'
+            const key = createPublicKey({ key: Buffer.from(a.publicKey, 'base64'), format: 'der', type: 'spki' })
+            const ok = verify('sha256', Buffer.from(`${SESSION_SIG_PREFIX}
+${canonicalJSON(cmd)}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(a.signature, 'base64url'))
+            return ok ? null : 'session signature does not verify'
+        }
         if (a?.type === 'recovery') {
             const msg = Buffer.from(`${RECOVERY_SIG_PREFIX}\n${canonicalJSON(cmd)}`)
             const sig = Buffer.from(a.signature, 'base64')
@@ -137,4 +155,16 @@ export function verifyServerResponse(serverPublicKeyB64: string, path: string, r
     } catch {
         return false
     }
+}
+
+/** The grant carried by a verified grant_session command, or null when its params are unusable. */
+export function sessionGrantFrom(cmd: BoothCommand): SessionGrant | null {
+    const { publicKey, expiresAt } = cmd.params as { publicKey?: unknown; expiresAt?: unknown }
+    if (typeof publicKey !== 'string' || publicKey.length > 400 || typeof expiresAt !== 'number') return null
+    if (expiresAt <= cmd.issuedAt || expiresAt - cmd.issuedAt > SESSION_MAX_MS) return null
+    try {
+        const key = createPublicKey({ key: Buffer.from(publicKey, 'base64'), format: 'der', type: 'spki' })
+        if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') return null
+    } catch { return null }
+    return { publicKey, expiresAt }
 }

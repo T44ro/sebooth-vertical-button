@@ -34,6 +34,7 @@ function AdminDashboard(): JSX.Element {
     const [printHistory, setPrintHistory] = useState<any[]>([])
     const [isLoadingPrintData, setIsLoadingPrintData] = useState(false)
     const [selectedFrameId, setSelectedFrameId] = useState<string | null>(frames[0]?.id || null)
+    const [frameExportError, setFrameExportError] = useState('')
     const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null)
     const [dragMode, setDragMode] = useState<DragMode>(null)
     const [dragStart, setDragStart] = useState({ x: 0, y: 0, slotX: 0, slotY: 0, slotW: 0, slotH: 0 })
@@ -660,6 +661,39 @@ function AdminDashboard(): JSX.Element {
         }
     }
 
+    // Frame -> one .sebooth-frame.json (config + overlay image) to upload on the website and install on a booth from there
+    const exportFrameBundle = async (frame: FrameConfig): Promise<void> => {
+        const toDataUrl = async (p: string): Promise<string> => {
+            const url = p.startsWith('http') || p.startsWith('data:') ? p : `file:///${p.replace(/\\/g, '/')}`
+            const blob = await (await fetch(url)).blob()
+            return await new Promise((resolve, reject) => {
+                const r = new FileReader()
+                r.onload = () => resolve(String(r.result))
+                r.onerror = () => reject(r.error)
+                r.readAsDataURL(blob)
+            })
+        }
+        setFrameExportError('')
+        try {
+            const { id: _id, overlayPath, originalOverlayPath, ...rest } = frame
+            const bundle = {
+                kind: 'sebooth-frame',
+                v: 1,
+                frame: rest,
+                overlay: await toDataUrl(overlayPath),
+                ...(originalOverlayPath ? { original: await toDataUrl(originalOverlayPath) } : {})
+            }
+            const a = document.createElement('a')
+            a.href = URL.createObjectURL(new Blob([JSON.stringify(bundle)], { type: 'application/json' }))
+            a.download = `${frame.name.replace(/[^\w -]+/g, '').trim() || 'frame'}.sebooth-frame.json`
+            a.click()
+            setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+        } catch (e) {
+            console.error('[Admin] Frame export failed:', e)
+            setFrameExportError('Gagal export: gambar frame tidak terbaca.')
+        }
+    }
+
     // Handle filter upload
     const handleFilterUpload = async (): Promise<void> => {
         const result = await window.api.system.openFileDialog({
@@ -1272,6 +1306,15 @@ function AdminDashboard(): JSX.Element {
                                             >
                                                 {selectedFrame.chromaKey?.enabled ? 'Ubah Chroma Key' : '+ Atur Chroma Key'}
                                             </button>
+                                            <button
+                                                className={styles.addButton}
+                                                style={{ padding: '5px 8px', fontSize: '12px' }}
+                                                onClick={() => exportFrameBundle(selectedFrame)}
+                                                title="Simpan frame jadi satu file untuk di-upload di sebooth.in, lalu dipasang ke booth dari sana"
+                                            >
+                                                Export ke web
+                                            </button>
+                                            {frameExportError && <span style={{ color: '#f87171', fontSize: '12px' }}>{frameExportError}</span>}
                                             {selectedFrame.originalOverlayPath && (
                                                 <button
                                                     className={styles.clearSlotsButton}

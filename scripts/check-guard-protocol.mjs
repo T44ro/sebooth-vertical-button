@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import {
     canonicalJSON, commandChallenge, parseBoothCommand, verifyOwnerAssertion,
-    signDeviceRequest, verifyServerResponse, verifyReleaseSignature, SERVER_SIG_PREFIX
+    signDeviceRequest, verifyServerResponse, verifyReleaseSignature, SERVER_SIG_PREFIX,
+    sessionGrantFrom, SESSION_SIG_PREFIX, SESSION_MAX_MS
 } from '../src/main/guard/protocol.ts'
 
 const sha = (d) => createHash('sha256').update(d).digest()
@@ -80,5 +81,33 @@ assert.ok(!verifyReleaseSignature(relPub, '1.2.4', instSha, relSig))
 assert.ok(!verifyReleaseSignature(relPub, '1.2.3', createHash('sha512').update('tampered').digest('base64'), relSig))
 assert.ok(!verifyReleaseSignature(recPub, '1.2.3', instSha, relSig))
 assert.ok(!verifyReleaseSignature('', '1.2.3', instSha, relSig))
+
+// owner session key (login once per booth): browser P-256 key, WebCrypto-style P1363 signatures
+const ses = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+const sesPub = ses.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+const sesSign = (command, key = ses.privateKey) =>
+    ({ type: 'session', publicKey: sesPub, signature: sign('sha256', Buffer.from(`${SESSION_SIG_PREFIX}
+${canonicalJSON(command)}`), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url') })
+const grantCmd = { ...cmd, id: randomUUID(), action: 'grant_session', params: { publicKey: sesPub, expiresAt: now + 3600_000 } }
+const grant = sessionGrantFrom(grantCmd)
+assert.deepEqual(grant, { publicKey: sesPub, expiresAt: now + 3600_000 })
+assert.equal(sessionGrantFrom({ ...grantCmd, params: { publicKey: sesPub, expiresAt: now + SESSION_MAX_MS + 1000 } }), null) // too long
+assert.equal(sessionGrantFrom({ ...grantCmd, params: { publicKey: recPub, expiresAt: now + 1000 } }), null) // not P-256
+assert.equal(sessionGrantFrom({ ...grantCmd, params: { publicKey: 'junk', expiresAt: now + 1000 } }), null)
+
+const cfg = { ...cmd, id: randomUUID(), action: 'set_config', params: { patch: { countdownDuration: 5 } } }
+assert.equal(verifyOwnerAssertion(cfg, sesSign(cfg), [pin], [recPub], [grant]), null)
+assert.equal(verifyOwnerAssertion(cfg, sesSign(cfg), [pin], [recPub], []), 'no session for this key')
+assert.equal(verifyOwnerAssertion(cfg, sesSign(cfg), [pin], [recPub], [{ ...grant, expiresAt: now - 1 }]), 'session expired')
+assert.equal(verifyOwnerAssertion({ ...cfg, params: { patch: { countdownDuration: 9 } } }, sesSign(cfg), [pin], [recPub], [grant]), 'session signature does not verify')
+const stranger = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+assert.equal(verifyOwnerAssertion(cfg, sesSign(cfg, stranger.privateKey), [pin], [recPub], [grant]), 'session signature does not verify')
+const camCmd = { ...cmd, id: randomUUID(), action: 'camera_settings', params: { iso: '400', shutter: '1/125', preset: 'indoor' } }
+assert.equal(verifyOwnerAssertion(camCmd, sesSign(camCmd), [pin], [recPub], [grant]), null)
+// dangerous actions stay passkey-only, even with a valid session
+for (const action of ['unlock', 'lock', 'approve', 'revoke', 'update', 'grant_session']) {
+    const c = { ...cmd, id: randomUUID(), action }
+    assert.equal(verifyOwnerAssertion(c, sesSign(c), [pin], [recPub], [grant]), 'this action needs the owner passkey')
+}
 
 console.log('guard protocol: all checks passed')
