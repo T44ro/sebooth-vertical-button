@@ -18,7 +18,7 @@ export interface OwnerKeyPin {
 export const GUARD_API_BASE = 'https://www.sebooth.in'
 export const GUARD_APPROVE_URL = 'https://www.sebooth.in/admin?tab=booths'
 
-export const SERVER_PUBLIC_KEY = 'MCowBQYDK2VwAyEAJEiE2oh4WdYNcFzX6UtKITZIc8xpoolnoT33GK/agvc='
+export const SERVER_PUBLIC_KEY = 'MCowBQYDK2VwAyEAjRDfEIHYxUpLUg5HZKJOC+bu0X+aUGAFMR2ao7FfWus='
 
 export const OWNER_KEYS: OwnerKeyPin[] = [
     {
