@@ -5,6 +5,8 @@ import { join } from 'path'
 import { printQueueService } from './PrintQueueService'
 import type { PrinterPaper } from '@shared/types'
 
+const DNP_MEDIA_MARGIN = 50
+
 // Remaining paper of a DNP printer (DS-RX1), read by lib/dnp/DnpStatus.exe through DNP's cspstat64.dll.
 // Separate process: a DLL crash only fails one reading. Non-DNP printer or no printer = null.
 const POLL_MS = 60_000
@@ -25,7 +27,9 @@ function read(): Promise<PrinterPaper | null> {
             if (err) return resolve(null)
             try {
                 const first = (JSON.parse(stdout.trim()) as { status: number; media: number }[])[0]
-                resolve(first && first.media >= 0 ? { remaining: first.media, status: first.status, at: Date.now() } : null)
+                // DNP's media counter keeps a 50-print margin (a fresh 700-print DS-RX1 roll reads ~750):
+                // printable prints = counter - 50, the number DNP's own status monitor shows.
+                resolve(first && first.media >= 0 ? { remaining: Math.max(0, first.media - DNP_MEDIA_MARGIN), status: first.status, at: Date.now() } : null)
             } catch { resolve(null) }
         })
     })

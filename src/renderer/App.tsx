@@ -43,14 +43,14 @@ function App(): JSX.Element {
     }, [showArt])
 
     // Owner installed a frame from the website (main/guard/frames.ts): add or replace it by id
-    useEffect(() => window.api.guard.onInstallFrame(({ reqId, frame }: { reqId: string; frame: FrameConfig }) => {
+    useEffect(() => (window as any).api?.guard ? window.api.guard.onInstallFrame(({ reqId, frame }: { reqId: string; frame: FrameConfig }) => {
         try {
             useFrameStore.setState(s => ({ frames: [...s.frames.filter(f => f.id !== frame.id), frame] }))
             window.api.guard.frameInstalled(reqId, true)
         } catch {
             window.api.guard.frameInstalled(reqId, false)
         }
-    }), [])
+    }) : undefined, []) // remote browser on :5050 has no window.api
 
     useEffect(() => {
         const orientationClass = config.appOrientation === 'portrait' ? 'app-portrait' : 'app-landscape'
