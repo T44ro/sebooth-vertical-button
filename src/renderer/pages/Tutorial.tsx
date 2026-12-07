@@ -114,7 +114,7 @@ function TapPic() {
 const STEPS: { pic: JSX.Element; text: string }[] = [
     { pic: <FramePic />, text: 'Pilih frame' },
     { pic: <CountPic />, text: 'Bergaya saat hitung mundur' },
-    { pic: <RetakePic />, text: 'Cek fotomu, ulangi kalau kurang pas' },
+    { pic: <RetakePic />, text: 'Foto semua dulu, retake di akhir kalau kurang pas' },
     { pic: <TakeHomePic />, text: 'Pilih filter, lalu scan QR dan ambil cetakannya' }
 ]
 
