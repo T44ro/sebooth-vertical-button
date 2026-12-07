@@ -86,7 +86,7 @@
     50% { transform: rotate(5deg); }
 }
 
-/* ── "Cekrek!" shutter burst ─────────────────────────────────────────────── */
+/* ── "Tahan" shutter burst ─────────────────────────────────────────────── */
 .snap {
     position: relative;
     width: min(70cqw, 380px);

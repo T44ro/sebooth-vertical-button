@@ -1,10 +1,11 @@
-import { app } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { createHash } from 'crypto'
 import { createReadStream } from 'fs'
 import { basename } from 'path'
 import { RELEASE_PUBLIC_KEY, UPDATE_FEED_URL } from '@shared/guardPins'
 import { verifyReleaseSignature } from './protocol'
+import { printQueueService } from '../services/PrintQueueService'
 
 // Remote update, started only by an owner-signed `update` command (client.ts). electron-updater fetches
 // latest.yml + the installer from the GCS feed; before installing we hash the downloaded file ourselves
@@ -62,6 +63,7 @@ export async function runRemoteUpdate(version: string): Promise<void> {
             throw new Error('release signature invalid, not installing')
         }
 
+        while (!boothIdle()) await new Promise((r) => setTimeout(r, 30_000)) // never cut a customer session
         set({ state: 'installing' })
         autoUpdater.quitAndInstall(true, true) // silent install, relaunch afterwards
     } catch (e) {
@@ -69,4 +71,41 @@ export async function runRemoteUpdate(version: string): Promise<void> {
     } finally {
         running = false
     }
+}
+
+/** Idle = home screen (HashRouter '#/') and nothing queued or printing. */
+function boothIdle(): boolean {
+    try {
+        const url = BrowserWindow.getAllWindows()[0]?.webContents.getURL() || ''
+        const hash = url.includes('#') ? url.slice(url.indexOf('#')) : '#/'
+        return (hash === '#/' || hash === '#') && !printQueueService.getQueue().some((j) => j.status === 'QUEUED' || j.status === 'PRINTING')
+    } catch {
+        return false
+    }
+}
+
+const newer = (a: string, b: string): boolean => {
+    const x = a.split('.').map(Number), y = b.split('.').map(Number)
+    for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0)
+    return false
+}
+
+/**
+ * Auto-update: check the feed 2 min after start and every 30 min; a newer signed release is installed
+ * once the booth is idle (runRemoteUpdate). Builds without a pinned release key never update.
+ */
+export function startAutoUpdate(): void {
+    if (!RELEASE_PUBLIC_KEY || !app.isPackaged) return
+    const tick = async (): Promise<void> => {
+        if (running) return
+        try {
+            autoUpdater.autoDownload = false
+            const v = (await autoUpdater.checkForUpdates())?.updateInfo?.version
+            if (v && newer(v, app.getVersion())) await runRemoteUpdate(v)
+        } catch (e) {
+            console.warn('[Guard] Auto-update check failed:', (e as Error)?.message) // offline: try again later
+        }
+    }
+    setTimeout(tick, 2 * 60_000)
+    setInterval(tick, 30 * 60_000)
 }

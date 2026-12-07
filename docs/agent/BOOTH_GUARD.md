@@ -67,3 +67,4 @@ Hanya booth `active` yang mau update; downgrade ditolak. Kunci GCS untuk upload 
 - `test_capture`: jepret satu foto (ditolak kalau capture lain sedang jalan), JPEG ke `/api/booth/test-photo` (tabel `booth_test_photos`, 1 foto per booth).
 - `install_frame` {frameId, sha256, activate}: file dari bucket privat `booth-frames` via `/api/booth/frame-url`; hash wajib cocok dengan yang ditandatangani owner. `activate` hanya menambah ke `activeFrameIds` kalau daftar itu tidak kosong (kosong = semua frame tampil).
 - Ketiganya boleh lewat sesi owner; hasil dilaporkan di heartbeat (`exposure`, `testPhoto`, `frameInstall`).
+- `SERVER_PUBLIC_KEY` wajib sama dengan key publik dari `BOOTH_SIGNING_KEY` di Vercel: cek di `https://www.sebooth.in/api/booth/server-key` sebelum build. Beda key = booth membuang semua respons server, tidak pernah dapat deviceId dan tidak muncul di admin (Desember 2026).
