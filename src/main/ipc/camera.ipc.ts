@@ -35,12 +35,21 @@ async function applyDigitalZoom(imagePath: string): Promise<void> {
     }
 }
 
-// Use GPhoto (Lightweight) in production, Mock in development
-const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
+// Start with the camera mode saved in Admin. The renderer used to pick it only after it loaded, so the
+// homepage first listed the "Canon 60D" placeholder of GPhotoCamera and an EOS RP was not found at boot.
+function bootHandler(): CameraHandler {
+    try {
+        const mode = configService.getConfig().cameraMode
+        if (mode === 'edsdk') return new CanonEDSDKCamera()
+        if (mode === 'ptp') return new DigiCamHTTPCamera()
+        if (mode === 'dslr') return new GPhotoCamera()
+    } catch (e) {
+        console.warn('[Camera IPC] Could not read camera mode, starting with the mock camera:', (e as Error).message)
+    }
+    return new MockCamera()
+}
 
-let cameraHandler: CameraHandler = isDev
-    ? new MockCamera()
-    : new GPhotoCamera()
+let cameraHandler: CameraHandler = bootHandler()
 
 let isCapturingActive = false
 
