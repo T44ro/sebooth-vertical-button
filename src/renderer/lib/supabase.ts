@@ -17,11 +17,8 @@ export function isSupabaseConfigured(): boolean {
 
 export interface SessionHistoryItem {
     id: string
-    session_id?: string
-    email?: string
-    print_count: number
-    gallery_url?: string
-    frame_name?: string
+    event_name: string
+    is_claimed: boolean
     created_at: string
 }
 

@@ -69,7 +69,7 @@ Lakukan 1-6 dulu. Skenario 7, 8, 9, 12 sengaja memicu kunci: siapkan HP owner da
 
 ## D. Sekalian cek hardware
 
-- Admin > Printers: pilih antrean yang online (laptop lain bisa bernama `DS-RX1` atau `DS-RX1 (Copy 1)`).
+- Admin > Printer: pilih antrean yang online (laptop lain bisa bernama `DS-RX1` atau `DS-RX1 (Copy 1)`).
 - Satu sesi dengan Canon + capture card, cetak dari halaman Sharing, cek potongan 2 inci.
 - Tombol fisik 1/2/3 (portrait).
 

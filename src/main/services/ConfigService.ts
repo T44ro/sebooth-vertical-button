@@ -42,7 +42,8 @@ export class ConfigService {
         queueApiUrl: 'https://www.sebooth.in',
         appOrientation: 'portrait',
         cameraRotation: 0,
-        mirrorOutput: false,
+        mirrorOutput: true,
+        mirrorSelfie: true,
         customBgLandscape: '',
         customBgPortrait: '',
         customBgLandscapeType: undefined,
@@ -124,6 +125,11 @@ export class ConfigService {
                         merged.landingArt = { ...art, enabled: false }
                     }
                     merged.landingArtStudio = true
+                    this.saveConfig()
+                }
+                // One-time: selfie view became the default. Reads diskConfig because `merged` already has the new flag.
+                if (!diskConfig.mirrorSelfie) {
+                    merged.mirrorOutput = true
                     this.saveConfig()
                 }
             } else {

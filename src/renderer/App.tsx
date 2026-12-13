@@ -96,7 +96,7 @@ function App(): JSX.Element {
                     {/* Touch booth pages (not the homepage, which has its own animation) get the lively stage */}
                     <CartoonBackdrop
                         lively={config.appOrientation !== 'portrait' && location.pathname !== '/'}
-                        mascot={!assistantOn && !(config.appOrientation === 'portrait' && PORTRAIT_BUSY_ROUTES.includes(location.pathname))}
+                        mascot={!assistantOn && location.pathname !== '/' && !(config.appOrientation === 'portrait' && PORTRAIT_BUSY_ROUTES.includes(location.pathname))}
                     />
                 </div>
             )}
