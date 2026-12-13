@@ -7,6 +7,7 @@ import {
     detectPhotoSlotsFromImageData
 } from '../../lib/chromaKey'
 import { apiHelper } from '../../lib/apiHelper'
+import { Button, Choice, Group, RangeRow, StatusText, ToggleRow } from '../Settings/Settings'
 import styles from './ChromaKeyModal.module.css'
 
 interface ChromaKeyModalProps {
@@ -56,6 +57,7 @@ export const ChromaKeyModal: React.FC<ChromaKeyModalProps> = ({
     const [isProcessing, setIsProcessing] = useState<boolean>(false)
     const [isSaving, setIsSaving] = useState<boolean>(false)
     const [zoom, setZoom] = useState<number>(1)
+    const [error, setError] = useState('')
 
     // Canvas references
     const previewCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -335,42 +337,12 @@ export const ChromaKeyModal: React.FC<ChromaKeyModalProps> = ({
         }
     }
 
-    // Explicit auto-detect button
-    const handleDetectSlots = () => {
-        if (!offscreenCanvasRef.current || !originalImageDataRef.current) return
-
-        const offscreen = offscreenCanvasRef.current
-        const origImageData = originalImageDataRef.current
-
-        const keyedImageData = new ImageData(
-            new Uint8ClampedArray(origImageData.data),
-            origImageData.width,
-            origImageData.height
-        )
-
-        applyChromaKeyToImageData(origImageData, keyedImageData, {
-            keyColor,
-            tolerance,
-            smoothness,
-            invert
-        })
-
-        const slots = detectPhotoSlotsFromImageData(
-            keyedImageData,
-            frame.canvasWidth,
-            frame.canvasHeight
-        )
-        setDetectedSlots(slots)
-        setReplaceSlots(true)
-        setShowSlotOutlines(true)
-        renderPreviewCanvas(offscreen, slots)
-    }
-
     // Apply & Save
     const handleSave = async () => {
         if (!offscreenCanvasRef.current) return
 
         setIsSaving(true)
+        setError('')
         try {
             // Render clean chroma-keyed PNG without sample photos or outline overlays
             const offscreen = offscreenCanvasRef.current
@@ -380,7 +352,7 @@ export const ChromaKeyModal: React.FC<ChromaKeyModalProps> = ({
             // Save via apiHelper (handles both Electron IPC and Remote HTTP)
             const savedPath = await apiHelper.saveFrameOverlay(pngDataUrl, filename)
             if (!savedPath) {
-                alert('Gagal menyimpan frame transparent. Silakan coba lagi.')
+                setError('Gambar frame gagal disimpan. Coba lagi.')
                 return
             }
 
@@ -405,7 +377,7 @@ export const ChromaKeyModal: React.FC<ChromaKeyModalProps> = ({
             onClose()
         } catch (err: any) {
             console.error('Error saving chroma key frame:', err)
-            alert(`Error: ${err.message || 'Gagal menyimpan perubahan'}`)
+            setError(`Gagal menyimpan: ${err.message || 'tidak ada keterangan'}`)
         } finally {
             setIsSaving(false)
         }
@@ -413,11 +385,6 @@ export const ChromaKeyModal: React.FC<ChromaKeyModalProps> = ({
 
     // Revert to original
     const handleRevert = async () => {
-        if (!frame.originalOverlayPath) {
-            alert('Frame ini belum memiliki riwayat gambar asli.')
-            return
-        }
-
         if (window.confirm('Kembalikan frame ke gambar asli sebelum chroma key?')) {
             if (onRevertToOriginal) {
                 await onRevertToOriginal()
@@ -429,263 +396,88 @@ export const ChromaKeyModal: React.FC<ChromaKeyModalProps> = ({
     if (!isOpen) return null
 
     return (
-        <div className={styles.modalOverlay} onClick={onClose}>
-            <div className={styles.modalContainer} onClick={(e) => e.stopPropagation()}>
-                {/* Header */}
-                <header className={styles.modalHeader}>
-                    <div className={styles.titleGroup}>
-                        <h2>✨ Chroma Key & Transparansi Slot Frame</h2>
-                        <p>Lubangi area foto (green screen / warna lain) pada frame agar foto sesi dapat muncul di belakang frame.</p>
-                    </div>
-                    <button className={styles.closeButton} onClick={onClose} title="Tutup">×</button>
+        <div className={styles.overlay} onClick={onClose}>
+            <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="chroma-title" onClick={(e) => e.stopPropagation()}>
+                <header className={styles.head}>
+                    <h2 id="chroma-title">Chroma key {frame.name}</h2>
+                    <p>Satu warna di frame dibuat transparan, supaya foto pelanggan terlihat di belakangnya.</p>
                 </header>
 
-                {/* Main Body */}
-                <div className={styles.modalBody}>
-                    {/* Preview Section */}
-                    <div className={styles.previewSection}>
-                        <div className={styles.previewToolbar}>
-                            <div className={styles.toolbarGroup}>
-                                <button
-                                    className={`${styles.toolButton} ${isEyedropperActive ? styles.active : ''}`}
-                                    onClick={() => setIsEyedropperActive(!isEyedropperActive)}
-                                    title="Klik pada area frame untuk memilih warna kunci"
-                                >
-                                    <span>🎯</span> {isEyedropperActive ? 'Klik area warna...' : 'Pipet Warna'}
-                                </button>
-                                <label className={styles.toggleLabel}>
-                                    <input
-                                        type="checkbox"
-                                        checked={showSamplePhotos}
-                                        onChange={(e) => setShowSamplePhotos(e.target.checked)}
-                                    />
-                                    <span>Preview Foto Sampel</span>
-                                </label>
-                                <label className={styles.toggleLabel}>
-                                    <input
-                                        type="checkbox"
-                                        checked={showSlotOutlines}
-                                        onChange={(e) => setShowSlotOutlines(e.target.checked)}
-                                    />
-                                    <span>Garis Batas Slot</span>
-                                </label>
-                            </div>
-
-                            <div className={styles.toolbarGroup}>
-                                <button className={styles.toolButton} onClick={() => setZoom(prev => Math.max(0.5, prev - 0.15))}>−</button>
-                                <span style={{ fontSize: '0.75rem', fontWeight: 600 }}>{Math.round(zoom * 100)}%</span>
-                                <button className={styles.toolButton} onClick={() => setZoom(prev => Math.min(2.5, prev + 0.15))}>+</button>
-                                <button className={styles.toolButton} onClick={() => setZoom(1)}>Reset</button>
-                            </div>
-                        </div>
-
-                        {/* Interactive Canvas Area */}
-                        <div className={styles.canvasContainer}>
-                            <div
-                                className={styles.checkerboard}
-                                style={{
-                                    transform: `scale(${zoom})`,
-                                    transformOrigin: 'center center',
-                                    transition: 'transform 0.1s ease-out'
-                                }}
-                            >
-                                <canvas
-                                    ref={previewCanvasRef}
-                                    className={`${styles.previewCanvas} ${isEyedropperActive ? styles.eyedropperActive : ''}`}
-                                    onMouseMove={handleCanvasMouseMove}
-                                    onClick={handleCanvasClick}
-                                    onMouseLeave={() => { setHoveredColor(null); setMousePos(null) }}
-                                />
-                            </div>
-
-                            {/* Floating Eyedropper Magnifier */}
-                            {isEyedropperActive && hoveredColor && mousePos && (
-                                <div
-                                    className={styles.eyedropperTooltip}
-                                    style={{ left: mousePos.x, top: mousePos.y }}
-                                >
-                                    <div className={styles.colorSwatchSmall} style={{ backgroundColor: hoveredColor }} />
-                                    <span>{hoveredColor}</span>
-                                </div>
-                            )}
-                        </div>
+                <div className={styles.preview}>
+                    <div className={styles.canvasWrap}>
+                        <canvas
+                            ref={previewCanvasRef}
+                            className={styles.canvas}
+                            style={{
+                                '--ratio': frame.canvasWidth / frame.canvasHeight,
+                                '--zoom': zoom,
+                                cursor: isEyedropperActive ? 'crosshair' : undefined
+                            } as React.CSSProperties}
+                            onMouseMove={handleCanvasMouseMove}
+                            onClick={handleCanvasClick}
+                            onMouseLeave={() => { setHoveredColor(null); setMousePos(null) }}
+                        />
                     </div>
-
-                    {/* Sidebar Controls */}
-                    <aside className={styles.sidebar}>
-                        {/* Section 1: Color Selection */}
-                        <div className={styles.section}>
-                            <div className={styles.sectionHeader}>
-                                <span>1. Warna Kunci (Key Color)</span>
-                                <span className={styles.badge}>{keyColor}</span>
-                            </div>
-
-                            {/* Preset Buttons */}
-                            <div className={styles.presetGrid}>
-                                {PRESET_COLORS.map(p => (
-                                    <button
-                                        key={p.color}
-                                        className={`${styles.presetChip} ${keyColor.toUpperCase() === p.color ? styles.selectedPreset : ''}`}
-                                        onClick={() => setKeyColor(p.color)}
-                                    >
-                                        <span className={styles.presetDot} style={{ backgroundColor: p.color }} />
-                                        <span>{p.label}</span>
-                                    </button>
-                                ))}
-                            </div>
-
-                            {/* Native Color Picker & Hex Input */}
-                            <div className={styles.pickerRow}>
-                                <div className={styles.colorInputWrapper} style={{ backgroundColor: keyColor }}>
-                                    <input
-                                        type="color"
-                                        className={styles.nativeColorInput}
-                                        value={keyColor}
-                                        onChange={(e) => setKeyColor(e.target.value.toUpperCase())}
-                                    />
-                                </div>
-                                <input
-                                    type="text"
-                                    className={styles.hexInput}
-                                    value={keyColor}
-                                    onChange={(e) => setKeyColor(e.target.value.toUpperCase())}
-                                    placeholder="#00FF00"
-                                />
-                                <button
-                                    className={`${styles.pipetButton} ${isEyedropperActive ? styles.active : ''}`}
-                                    onClick={() => setIsEyedropperActive(!isEyedropperActive)}
-                                    title="Pilih warna langsung dari frame"
-                                >
-                                    <span>🎯</span> Pipet
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Section 2: Tolerance & Smoothness */}
-                        <div className={styles.section}>
-                            <div className={styles.sectionHeader}>
-                                <span>2. Penyesuaian Keying</span>
-                            </div>
-
-                            {/* Tolerance Slider */}
-                            <div className={styles.sliderControl}>
-                                <div className={styles.sliderHeader}>
-                                    <span>Toleransi Warna</span>
-                                    <span className={styles.sliderValue}>{tolerance}%</span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min="1"
-                                    max="100"
-                                    value={tolerance}
-                                    onChange={(e) => setTolerance(parseInt(e.target.value) || 1)}
-                                    className={styles.sliderInput}
-                                />
-                                <p className={styles.helpText}>Tingkatkan jika warna hijau/latar masih tersisa di slot foto.</p>
-                            </div>
-
-                            {/* Smoothness / Feather Slider */}
-                            <div className={styles.sliderControl}>
-                                <div className={styles.sliderHeader}>
-                                    <span>Kehalusan Tepi (Feather)</span>
-                                    <span className={styles.sliderValue}>{smoothness}%</span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min="0"
-                                    max="50"
-                                    value={smoothness}
-                                    onChange={(e) => setSmoothness(parseInt(e.target.value) || 0)}
-                                    className={styles.sliderInput}
-                                />
-                                <p className={styles.helpText}>Menghilangkan tepi kasar dan garis hijau di perbatasan slot.</p>
-                            </div>
-
-                            {/* Invert Toggle */}
-                            <label className={styles.toggleLabel} style={{ marginTop: '8px' }}>
-                                <input
-                                    type="checkbox"
-                                    checked={invert}
-                                    onChange={(e) => setInvert(e.target.checked)}
-                                />
-                                <span>Balikkan Pilihan (Invert Alpha)</span>
-                            </label>
-                        </div>
-
-                        {/* Section 3: Slot Auto-Detection */}
-                        <div className={styles.section}>
-                            <div className={styles.sectionHeader}>
-                                <span>3. Slot Foto Otomatis</span>
-                                <span className={styles.badge}>{detectedSlots.length} terdeteksi</span>
-                            </div>
-
-                            <button className={styles.detectButton} onClick={handleDetectSlots}>
-                                <span>🪄</span> Deteksi Slot Otomatis
-                            </button>
-
-                            {detectedSlots.length > 0 ? (
-                                <div className={styles.slotsFeedback}>
-                                    <span>✅ Berhasil menemukan <strong>{detectedSlots.length} slot foto</strong>!</span>
-                                    <div className={styles.slotListPreview}>
-                                        {detectedSlots.map((s, i) => (
-                                            <span key={s.id || i} className={styles.slotBadge}>
-                                                Slot {i + 1}: {Math.round(s.width)}×{Math.round(s.height)}
-                                            </span>
-                                        ))}
-                                    </div>
-                                    <label className={styles.toggleLabel} style={{ marginTop: '8px' }}>
-                                        <input
-                                            type="checkbox"
-                                            checked={replaceSlots}
-                                            onChange={(e) => setReplaceSlots(e.target.checked)}
-                                        />
-                                        <span>Gunakan slot ini untuk frame</span>
-                                    </label>
-                                </div>
-                            ) : (
-                                <p className={styles.helpText} style={{ marginTop: '10px' }}>
-                                    Klik tombol di atas untuk mendeteksi posisi & ukuran slot foto otomatis dari area yang dilubangi.
-                                </p>
-                            )}
-                        </div>
-                    </aside>
+                    <div className={styles.zoom}>
+                        <Button onClick={() => setZoom(prev => Math.max(0.5, prev - 0.25))} aria-label="Perkecil">−</Button>
+                        <span>{Math.round(zoom * 100)}%</span>
+                        <Button onClick={() => setZoom(prev => Math.min(2.5, prev + 0.25))} aria-label="Perbesar">+</Button>
+                        <Button onClick={() => setZoom(1)} disabled={zoom === 1}>Pas layar</Button>
+                    </div>
                 </div>
 
-                {/* Footer Actions */}
-                <footer className={styles.modalFooter}>
-                    <div className={styles.footerLeft}>
-                        {frame.originalOverlayPath && (
-                            <button
-                                className={styles.revertButton}
-                                onClick={handleRevert}
-                                title="Kembalikan ke gambar asli sebelum chroma key"
-                            >
-                                ↺ Kembalikan ke Gambar Asli
-                            </button>
-                        )}
-                    </div>
+                <aside className={styles.side}>
+                    <Group title="Warna yang dibuat transparan">
+                        <Choice
+                            label="Warna yang dibuat transparan"
+                            look="bar"
+                            value={keyColor.toUpperCase()}
+                            options={PRESET_COLORS.map(p => ({ value: p.color, label: p.label }))}
+                            onChange={setKeyColor}
+                        />
+                        <div className={styles.picker}>
+                            <input type="color" aria-label="Warna lain" value={/^#[0-9a-f]{6}$/i.test(keyColor) ? keyColor : '#000000'} onChange={(e) => setKeyColor(e.target.value.toUpperCase())} />
+                            <input aria-label="Kode warna" value={keyColor} onChange={(e) => setKeyColor(e.target.value.toUpperCase())} placeholder="#00FF00" />
+                            <Button onClick={() => setIsEyedropperActive(!isEyedropperActive)} aria-pressed={isEyedropperActive}>
+                                {isEyedropperActive ? 'Klik warnanya' : 'Pipet'}
+                            </Button>
+                        </div>
+                    </Group>
 
-                    <div className={styles.footerRight}>
-                        <button className={styles.cancelButton} onClick={onClose} disabled={isSaving}>
-                            Batal
-                        </button>
-                        <button
-                            className={styles.applyButton}
-                            onClick={handleSave}
-                            disabled={isSaving || isProcessing}
-                        >
-                            {isSaving ? (
-                                <>
-                                    <span className={styles.spinner} />
-                                    <span>Menyimpan...</span>
-                                </>
-                            ) : (
-                                <span>Terapkan & Simpan Frame</span>
-                            )}
-                        </button>
-                    </div>
+                    <Group title="Ketelitian">
+                        <RangeRow title="Toleransi" note="Naikkan kalau warnanya masih tersisa di area foto." min={1} max={100} value={tolerance} format={(v) => `${v}%`} onChange={setTolerance} />
+                        <RangeRow title="Kehalusan tepi" note="Menghilangkan tepi kasar di sekitar area foto." min={0} max={50} value={smoothness} format={(v) => `${v}%`} onChange={setSmoothness} />
+                        <ToggleRow title="Balik pilihan" note="Semua warna lain yang dibuat transparan." checked={invert} onChange={setInvert} />
+                    </Group>
+
+                    <Group title="Slot foto" note={detectedSlots.length > 0 ? `${detectedSlots.length} area foto ditemukan otomatis.` : 'Belum ada area foto yang ditemukan.'}>
+                        <ToggleRow
+                            title="Pakai area itu sebagai slot"
+                            note="Mengganti semua slot foto di frame ini."
+                            disabled={detectedSlots.length === 0}
+                            checked={replaceSlots}
+                            onChange={setReplaceSlots}
+                        />
+                        <ToggleRow title="Tampilkan garis slot" checked={showSlotOutlines} onChange={setShowSlotOutlines} />
+                        <ToggleRow title="Tampilkan foto contoh" checked={showSamplePhotos} onChange={setShowSamplePhotos} />
+                    </Group>
+                </aside>
+
+                <footer className={styles.foot}>
+                    {frame.chromaKey?.enabled && frame.originalOverlayPath && <Button kind="danger" onClick={handleRevert}>Kembalikan gambar asli</Button>}
+                    {error && <StatusText tone="error">{error}</StatusText>}
+                    <span />
+                    <Button onClick={onClose} disabled={isSaving}>Batal</Button>
+                    <Button kind="main" onClick={handleSave} disabled={isSaving || isProcessing}>{isSaving ? 'Menyimpan...' : 'Simpan frame'}</Button>
                 </footer>
             </div>
+
+            {isEyedropperActive && hoveredColor && mousePos && (
+                <div className={styles.loupe} style={{ left: mousePos.x, top: mousePos.y }}>
+                    <span style={{ background: hoveredColor }} />
+                    {hoveredColor}
+                </div>
+            )}
         </div>
     )
 }

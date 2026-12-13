@@ -192,7 +192,7 @@ Latar `#1d43c4` seperti sekarang, navy untuk kartu dan rail, oranye untuk aksi. 
 
 ## 9. Risiko
 
-- Config `landingArt` yang sudah tersimpan di booth tidak ikut default baru: matikan manual di Admin → Timers → Animasi Beranda, atau migrasi satu kali.
+- Config `landingArt` yang sudah tersimpan di booth tidak ikut default baru: matikan manual di Admin → Tampilan → Animasi latar, atau migrasi satu kali.
 - Logo di web portal (`SeboothLoader.tsx`) harus tetap sinkron. Rencana ini tidak mengubah bentuk logo.
 - Ukuran tipe belum diuji di layar booth; Fase 2 adalah titik kalibrasi.
 - Event dengan tema terang (pernikahan siang, brand klien) mungkin ingin latar terang; kalau sering, itu alasan untuk D2 = tema pilihan.

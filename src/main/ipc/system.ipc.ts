@@ -28,7 +28,6 @@ export interface SaveSessionParams {
     mirrorOutput?: boolean
     cameraRotation?: 0 | 90 | 180 | 270
     digitalZoom?: number // centre crop factor for raw clips (photos are already cropped at capture)
-    videoSource?: 'camera' | 'capture_card' | 'usb_liveview' | 'webcam' // camera = raw EDSDK clip (movie/HDMI/EVF)
     frameConfig?: {
         width: number
         height: number
@@ -41,9 +40,9 @@ export interface SaveSessionParams {
  * Register all system-related IPC handlers
  */
 // ffmpeg filter that turns the camera's raw video into the upright picture.
-// Capture card (raw HDMI) needs rotate(-rot), USB live view / webcam keep the old rotate(rot).
-function cameraRotationFilter(rotation: number, captureCard: boolean): string {
-    const rot = captureCard ? (360 - rotation) % 360 : rotation
+// The live view shows the raw stream as CSS rotate(rot) scaleX(-1), so unmirrored it is rotate(-rot), for every camera.
+function cameraRotationFilter(rotation: number): string {
+    const rot = (360 - rotation) % 360
     if (rot === 90) return 'transpose=1' // 90 deg CW
     if (rot === 270) return 'transpose=2' // 90 deg CCW
     if (rot === 180) return 'hflip,vflip'
@@ -342,7 +341,7 @@ export function registerSystemHandlers(ipcMain: IpcMain): void {
                         const destPath = join(baseDir, photo.filename)
                         if (params.mirrorOutput) {
                             try {
-                                buffer = Buffer.from(await sharp(buffer).rotate().flop().toBuffer()) // rotate() = apply EXIF orientation before the EXIF is dropped
+                                buffer = Buffer.from(await sharp(buffer).rotate().flop().jpeg({ quality: 95 }).toBuffer()) // rotate() = apply EXIF orientation before the EXIF is dropped
                             } catch (sharpErr) {
                                 console.error('Failed to mirror webcam photo base64:', sharpErr)
                             }
@@ -357,7 +356,7 @@ export function registerSystemHandlers(ipcMain: IpcMain): void {
                         const destPath = join(baseDir, photo.filename)
                         if (params.mirrorOutput) {
                             try {
-                                await sharp(cleanUrl).rotate().flop().toFile(destPath)
+                                await sharp(cleanUrl).rotate().flop().jpeg({ quality: 95 }).toFile(destPath)
                             } catch (sharpErr) {
                                 console.error('Failed to mirror local photo with sharp:', sharpErr)
                                 copyFileSync(cleanUrl, destPath)
@@ -470,11 +469,7 @@ export function registerSystemHandlers(ipcMain: IpcMain): void {
                             // Construct complex filter graph
                             let filterGraph = ''
 
-                            // Capture card videos are the raw HDMI stream (e.g. 1920x1080, unrotated).
-                            // The preview shows it as CSS rotate(rot) scaleX(-1), so the unmirrored
-                            // picture is the raw stream rotated by -rot; mirror only like the photos.
-                            const isCaptureCardVideo = params.videoSource === 'camera' || params.videoSource === 'capture_card'
-                            const camRotFilter = cameraRotationFilter(params.cameraRotation || 0, isCaptureCardVideo)
+                            const camRotFilter = cameraRotationFilter(params.cameraRotation || 0)
                             const shouldMirror = !!params.mirrorOutput
 
                             validInputs.forEach((input, i) => {
@@ -612,8 +607,7 @@ export function registerSystemHandlers(ipcMain: IpcMain): void {
                         const mp4Filename = video.filename.replace(/\.webm$/, '.mp4')
                         const destPath = join(baseDir, mp4Filename)
 
-                        const isCaptureCardLegacy = params.videoSource === 'camera' || params.videoSource === 'capture_card'
-                        const camRotFilter = cameraRotationFilter(params.cameraRotation || 0, isCaptureCardLegacy)
+                        const camRotFilter = cameraRotationFilter(params.cameraRotation || 0)
 
                         let videoFilter = digitalZoomFilter(params.digitalZoom)
                         if (camRotFilter) videoFilter += videoFilter ? `,${camRotFilter}` : camRotFilter

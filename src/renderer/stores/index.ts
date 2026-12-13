@@ -72,7 +72,7 @@ const defaultConfig: AppConfig = {
     queueApiUrl: 'https://www.sebooth.in',
     appOrientation: 'portrait',
     cameraRotation: 0,
-    mirrorOutput: false,
+    mirrorOutput: true,
     customBgLandscape: '',
     customBgPortrait: '',
     customBgLandscapeType: undefined,
@@ -460,7 +460,8 @@ export const useSessionStore = create<SessionState>((set) => ({
             printQuantity: printQuantity || 2,
             flipbook: flipbook || undefined
         },
-        photos: []
+        photos: [],
+        isMirrored: !!useAppConfig.getState().config.mirrorOutput // the customer may change it after the shots
     }),
 
     setPrintQuantity: (quantity) => set((state) => ({

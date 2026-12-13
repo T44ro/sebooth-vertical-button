@@ -40,11 +40,6 @@ function FinalizePage(): JSX.Element | null {
         return [...photos, ...missing]
     }, [frame, photos])
 
-    // Touch booth: the mirror was chosen on the retake page; portrait picks it here (first step)
-    useEffect(() => {
-        if (!touch) setIsMirrored(!!config.mirrorOutput)
-    }, [])
-
     useEffect(() => {
         if (!currentSession || !frame) {
             navigate('/')

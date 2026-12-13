@@ -1,518 +1,168 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useEffect, useState } from 'react'
 import { useEventSessionStore, EventSessionData } from '../../stores'
+import { Button, Choice, Group, NumberRow, Row, Table, TextRow } from '../Settings/Settings'
 import styles from './EventSessionTab.module.css'
 
-export function EventSessionTab(): JSX.Element {
-    const {
-        activeEvent,
-        eventHistory,
-        startEvent,
-        endEvent,
-        extendEvent,
-        deleteHistoryItem,
-        clearHistory
-    } = useEventSessionStore()
+const CUSTOM = -1
+const DURATIONS = [
+    { value: 30, label: '30 menit' },
+    { value: 60, label: '1 jam' },
+    { value: 120, label: '2 jam' },
+    { value: 180, label: '3 jam' },
+    { value: 0, label: 'Tanpa batas' },
+    { value: CUSTOM, label: 'Lainnya' }
+]
 
-    // Form states for creating a new session
-    const [eventName, setEventName] = useState('')
-    const [selectedDuration, setSelectedDuration] = useState<number>(60) // default 60 mins
-    const [customMinutes, setCustomMinutes] = useState<string>('')
-    const [isCustomDuration, setIsCustomDuration] = useState(false)
+/** 65000 is "01:05". Hours only show once there are any. */
+const clock = (ms: number): string => {
+    const s = Math.floor(Math.abs(ms) / 1000)
+    const parts = [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60]
+    return (parts[0] > 0 ? parts : parts.slice(1)).map(n => String(n).padStart(2, '0')).join(':')
+}
 
-    // Current timestamp for live timer tick
-    const [now, setNow] = useState<number>(Date.now())
+const share = (count: number, event: EventSessionData): string => `${event.totalSessions > 0 ? Math.round((count / event.totalSessions) * 100) : 0}%`
+const dateTime = (ms: number): string => new Date(ms).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
+const time = (ms: number): string => new Date(ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
 
-    // Confirm dialogs
-    const [showConfirmEnd, setShowConfirmEnd] = useState(false)
-    const [showConfirmClearHistory, setShowConfirmClearHistory] = useState(false)
-
-    // Toast feedback
-    const [toastMessage, setToastMessage] = useState<string | null>(null)
-
-    // Ticking timer
-    useEffect(() => {
-        const interval = setInterval(() => {
-            setNow(Date.now())
-        }, 1000)
-        return () => clearInterval(interval)
-    }, [])
-
-    const showToast = useCallback((msg: string) => {
-        setToastMessage(msg)
-        setTimeout(() => setToastMessage(null), 3000)
-    }, [])
-
-    // Timer calculation for active event
-    const timerStats = useMemo(() => {
-        if (!activeEvent) return null
-
-        const elapsedMs = Math.max(0, now - activeEvent.startedAt)
-        const totalDurationMs = activeEvent.durationMinutes * 60 * 1000
-        const isUnlimited = activeEvent.durationMinutes === 0
-        const remainingMs = isUnlimited ? 0 : totalDurationMs - elapsedMs
-        const isExpired = !isUnlimited && remainingMs <= 0
-
-        const formatTime = (ms: number) => {
-            const totalSec = Math.floor(Math.abs(ms) / 1000)
-            const hours = Math.floor(totalSec / 3600)
-            const minutes = Math.floor((totalSec % 3600) / 60)
-            const seconds = totalSec % 60
-            if (hours > 0) {
-                return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-            }
-            return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-        }
-
-        return {
-            elapsedText: formatTime(elapsedMs),
-            remainingText: isUnlimited ? 'Unlimited' : (isExpired ? `+${formatTime(remainingMs)} Lewat` : formatTime(remainingMs)),
-            isExpired,
-            isUnlimited,
-            progressPct: isUnlimited ? 100 : Math.min(100, (elapsedMs / totalDurationMs) * 100)
-        }
-    }, [activeEvent, now])
-
-    const handleStartNewEvent = () => {
-        const duration = isCustomDuration
-            ? parseInt(customMinutes, 10) || 60
-            : selectedDuration
-
-        startEvent(eventName || 'Sesi Bebas Foto', duration)
-        setEventName('')
-        showToast('Sesi Event berhasil dimulai!')
-    }
-
-    const handleConfirmEndEvent = () => {
-        endEvent()
-        setShowConfirmEnd(false)
-        showToast('Sesi Event telah diakhiri dan dicatat ke riwayat.')
-    }
-
-    // Helper to generate formatted share text
-    const generateSummaryText = (event: EventSessionData) => {
-        const startStr = new Date(event.startedAt).toLocaleString('id-ID', {
-            dateStyle: 'medium',
-            timeStyle: 'short'
-        })
-        const endStr = event.endedAt
-            ? new Date(event.endedAt).toLocaleTimeString('id-ID', { timeStyle: 'short' })
-            : 'Sedang berjalan'
-
-        const durationStr = event.durationMinutes > 0
-            ? `${event.durationMinutes} Menit`
-            : 'Bebas Foto (Tanpa Batas)'
-
-        let frameList = '  (Belum ada frame yang dipakai)'
-        if (event.frameUsage.length > 0) {
-            frameList = event.frameUsage
-                .map(f => {
-                    const pct = event.totalSessions > 0 ? Math.round((f.count / event.totalSessions) * 100) : 0
-                    return `  • ${f.frameName}: ${f.count} kali (${pct}%)`
-                })
-                .join('\n')
-        }
-
-        return `📸 *LAPORAN SESI BEBAS FOTO SEBOOTH*
+/** Report for the client, in WhatsApp formatting */
+const reportText = (event: EventSessionData): string => `*LAPORAN SESI BEBAS FOTO SEBOOTH*
 ===============================
 Acara: *${event.eventName}*
-Durasi: ${durationStr}
-Waktu: ${startStr} - ${endStr}
+Durasi: ${event.durationMinutes > 0 ? `${event.durationMinutes} Menit` : 'Bebas Foto (Tanpa Batas)'}
+Waktu: ${dateTime(event.startedAt)} - ${event.endedAt ? time(event.endedAt) : 'Sedang berjalan'}
 
-📊 *STATISTIK:*
+*STATISTIK:*
 • Total Sesi Foto: *${event.totalSessions} sesi*
 • Total Hasil Cetak: *${event.totalPrints} lembar*
 
-🖼️ *PENGGUNAAN FRAME:*
-${frameList}
+*PENGGUNAAN FRAME:*
+${event.frameUsage.map(f => `• ${f.frameName}: ${f.count} kali (${share(f.count, event)})`).join('\n') || '(Belum ada frame yang dipakai)'}
 ===============================
 Generated by Sebooth Photobooth`
-    }
 
-    const handleCopyReport = (event: EventSessionData) => {
-        const text = generateSummaryText(event)
-        navigator.clipboard.writeText(text)
-        showToast('📋 Laporan berhasil disalin ke clipboard!')
+function CopyReport({ event }: { event: EventSessionData }): JSX.Element {
+    const [label, setLabel] = useState('Salin laporan')
+    const copy = async (): Promise<void> => {
+        try {
+            await navigator.clipboard.writeText(reportText(event))
+            setLabel('Tersalin')
+        } catch {
+            setLabel('Gagal disalin')
+        }
+        setTimeout(() => setLabel('Salin laporan'), 2000)
     }
+    return <Button onClick={copy}>{label}</Button>
+}
+
+export function EventSessionTab(): JSX.Element {
+    const { activeEvent, eventHistory, startEvent, endEvent, extendEvent, deleteHistoryItem, clearHistory } = useEventSessionStore()
+    const [eventName, setEventName] = useState('')
+    const [duration, setDuration] = useState(60)
+    const [customMinutes, setCustomMinutes] = useState(90)
+    const [now, setNow] = useState(Date.now())
+
+    useEffect(() => {
+        const interval = setInterval(() => setNow(Date.now()), 1000)
+        return () => clearInterval(interval)
+    }, [])
+
+    const timed = !!activeEvent && activeEvent.durationMinutes > 0
+    const elapsed = activeEvent ? Math.max(0, now - activeEvent.startedAt) : 0
+    const left = activeEvent ? activeEvent.durationMinutes * 60000 - elapsed : 0
+    const over = timed && left <= 0
 
     return (
-        <div className={styles.container}>
-            {/* Banner Status */}
+        <>
             {activeEvent ? (
-                <div className={`${styles.banner} ${timerStats?.isExpired ? styles.bannerExpired : styles.bannerActive}`}>
-                    <div className={styles.bannerInfo}>
-                        <div className={`${styles.statusPill} ${timerStats?.isExpired ? styles.statusPillExpired : styles.statusPillActive}`}>
-                            <span className={`${styles.pulseDot} ${timerStats?.isExpired ? styles.pulseDotExpired : ''}`} />
-                            {timerStats?.isExpired ? 'WAKTU HABIS (OVERTIME)' : 'SESI EVENT AKTIF'}
-                        </div>
-                        <h2 className={styles.bannerTitle}>{activeEvent.eventName}</h2>
-                        <p className={styles.bannerSubtitle}>
-                            Dimulai pada {new Date(activeEvent.startedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
-                            {activeEvent.durationMinutes > 0 ? ` · Paket ${activeEvent.durationMinutes} Menit` : ' · Bebas Waktu'}
-                        </p>
-                    </div>
-
-                    <div className={styles.bannerActions}>
-                        <div className={styles.timerBox}>
-                            <span className={styles.timerLabel}>
-                                {timerStats?.isUnlimited ? 'Durasi Berjalan' : (timerStats?.isExpired ? 'Waktu Lewat' : 'Sisa Waktu')}
-                            </span>
-                            <span className={`${styles.timerValue} ${timerStats?.isExpired ? styles.timerValueExpired : ''}`}>
-                                {timerStats?.isUnlimited ? timerStats?.elapsedText : timerStats?.remainingText}
-                            </span>
-                        </div>
-                        <button
-                            className={styles.btnDanger}
-                            onClick={() => setShowConfirmEnd(true)}
-                        >
-                            🛑 Akhiri Sesi
-                        </button>
-                    </div>
-                </div>
-            ) : (
-                <div className={styles.banner}>
-                    <div className={styles.bannerInfo}>
-                        <div className={styles.statusPill}>
-                            ⚪ STANDBY
-                        </div>
-                        <h2 className={styles.bannerTitle}>Tidak Ada Sesi Event Berjalan</h2>
-                        <p className={styles.bannerSubtitle}>
-                            Mulai sesi baru ketika client memesan paket bebas foto dengan durasi tertentu.
-                        </p>
-                    </div>
-                </div>
-            )}
-
-            {/* Quick Extension & Event Control if active */}
-            {activeEvent && (
-                <div className={styles.card}>
-                    <div className={styles.cardHeader}>
-                        <h3 className={styles.cardTitle}>⚡ Kontrol & Perpanjangan Waktu</h3>
-                        <button
-                            className={styles.btnSecondary}
-                            onClick={() => handleCopyReport(activeEvent)}
-                        >
-                            📋 Salin Laporan Sementara
-                        </button>
-                    </div>
-                    <div className={styles.quickExtendBox}>
-                        <span className={styles.quickExtendLabel}>Tambah Durasi Paket:</span>
-                        <button className={styles.btnOutlineGreen} onClick={() => { extendEvent(15); showToast('Durasi ditambah 15 menit'); }}>+15 Menit</button>
-                        <button className={styles.btnOutlineGreen} onClick={() => { extendEvent(30); showToast('Durasi ditambah 30 menit'); }}>+30 Menit</button>
-                        <button className={styles.btnOutlineGreen} onClick={() => { extendEvent(60); showToast('Durasi ditambah 1 Jam'); }}>+1 Jam (60 Menit)</button>
-                    </div>
-                </div>
-            )}
-
-            {/* Form Mulai Sesi Baru jika tidak sedang aktif */}
-            {!activeEvent && (
-                <div className={styles.card}>
-                    <div className={styles.cardHeader}>
-                        <h3 className={styles.cardTitle}>🚀 Mulai Sesi Event Baru (Bebas Foto)</h3>
-                    </div>
-
-                    <div className={styles.formGroup}>
-                        <label className={styles.formLabel}>Nama Klien / Acara</label>
-                        <input
-                            type="text"
-                            className={styles.input}
-                            placeholder="Contoh: Wedding Sarah & Kevin / Sweet 17 Jessica"
-                            value={eventName}
-                            onChange={(e) => setEventName(e.target.value)}
-                        />
-                    </div>
-
-                    <div className={styles.formGroup}>
-                        <label className={styles.formLabel}>Pilih Durasi Waktu</label>
-                        <div className={styles.durationChips}>
-                            {[
-                                { label: '30 Menit', val: 30 },
-                                { label: '1 Jam (60 Menit)', val: 60 },
-                                { label: '2 Jam (120 Menit)', val: 120 },
-                                { label: '3 Jam (180 Menit)', val: 180 },
-                                { label: 'Tanpa Batas (Manual End)', val: 0 }
-                            ].map((preset) => (
-                                <button
-                                    key={preset.val}
-                                    type="button"
-                                    className={`${styles.chip} ${!isCustomDuration && selectedDuration === preset.val ? styles.chipActive : ''}`}
-                                    onClick={() => {
-                                        setSelectedDuration(preset.val)
-                                        setIsCustomDuration(false)
-                                    }}
-                                >
-                                    {preset.label}
-                                </button>
-                            ))}
-                            <button
-                                type="button"
-                                className={`${styles.chip} ${isCustomDuration ? styles.chipActive : ''}`}
-                                onClick={() => setIsCustomDuration(true)}
-                            >
-                                Kustom (Menit)...
-                            </button>
-                        </div>
-
-                        {isCustomDuration && (
-                            <div style={{ marginTop: '10px', maxWidth: '200px' }}>
-                                <input
-                                    type="number"
-                                    className={styles.input}
-                                    placeholder="Durasi (menit)"
-                                    value={customMinutes}
-                                    onChange={(e) => setCustomMinutes(e.target.value)}
-                                    min="1"
-                                />
-                            </div>
-                        )}
-                    </div>
-
-                    <button
-                        className={styles.btnPrimary}
-                        onClick={handleStartNewEvent}
-                    >
-                        ▶️ Mulai Sesi Sekarang
-                    </button>
-                </div>
-            )}
-
-            {/* Realtime Statistics for Active Event */}
-            {activeEvent && (
                 <>
-                    <div className={styles.metricsGrid}>
-                        <div className={styles.metricCard}>
-                            <span className={styles.metricIcon}>📸</span>
-                            <span className={styles.metricValue}>{activeEvent.totalSessions}</span>
-                            <span className={styles.metricLabel}>Total Sesi Foto Selesai</span>
+                    <Group
+                        title={activeEvent.eventName}
+                        note={`Mulai pukul ${time(activeEvent.startedAt)}, ${timed ? `paket ${activeEvent.durationMinutes} menit` : 'tanpa batas waktu'}.`}
+                        action={
+                            <Button kind="danger" onClick={() => { if (window.confirm(`Akhiri sesi "${activeEvent.eventName}"? Datanya pindah ke riwayat.`)) endEvent() }}>
+                                Akhiri sesi
+                            </Button>
+                        }
+                    >
+                        <div className={styles.live} data-over={over || undefined}>
+                            <p>{!timed ? 'Sudah berjalan' : over ? 'Lewat dari waktu paket' : 'Sisa waktu'}</p>
+                            <strong>{clock(timed ? left : elapsed)}</strong>
+                            {timed && <progress value={Math.min(elapsed, elapsed + left)} max={elapsed + left} aria-hidden="true" />}
+                            <dl>
+                                <div><dt>Sesi foto selesai</dt><dd>{activeEvent.totalSessions}</dd></div>
+                                <div><dt>Lembar dicetak</dt><dd>{activeEvent.totalPrints}</dd></div>
+                                {timed && <div><dt>Sudah berjalan</dt><dd>{clock(elapsed)}</dd></div>}
+                            </dl>
                         </div>
-                        <div className={styles.metricCard}>
-                            <span className={styles.metricIcon}>🖨️</span>
-                            <span className={styles.metricValue}>{activeEvent.totalPrints}</span>
-                            <span className={styles.metricLabel}>Total Lembar Cetakan</span>
-                        </div>
-                        <div className={styles.metricCard}>
-                            <span className={styles.metricIcon}>🖼️</span>
-                            <span className={styles.metricValue}>{activeEvent.frameUsage.length}</span>
-                            <span className={styles.metricLabel}>Frame Berbeda Digunakan</span>
-                        </div>
-                        <div className={styles.metricCard}>
-                            <span className={styles.metricIcon}>⏱️</span>
-                            <span className={styles.metricValue}>{timerStats?.elapsedText}</span>
-                            <span className={styles.metricLabel}>Total Waktu Berjalan</span>
-                        </div>
-                    </div>
-
-                    {/* Frame Usage Breakdown */}
-                    <div className={styles.card}>
-                        <div className={styles.cardHeader}>
-                            <h3 className={styles.cardTitle}>📊 Rincian Penggunaan Frame</h3>
-                        </div>
-
-                        {activeEvent.frameUsage.length === 0 ? (
-                            <div className={styles.emptyState}>
-                                Belum ada foto yang selesai diambil dalam sesi event ini.
-                            </div>
-                        ) : (
-                            <div className={styles.usageList}>
-                                {activeEvent.frameUsage.map((f) => {
-                                    const pct = activeEvent.totalSessions > 0
-                                        ? Math.round((f.count / activeEvent.totalSessions) * 100)
-                                        : 0
-                                    return (
-                                        <div key={f.frameId} className={styles.usageItem}>
-                                            <div className={styles.usageItemHeader}>
-                                                <span className={styles.usageName}>{f.frameName}</span>
-                                                <span className={styles.usageCount}>{f.count} kali ({pct}%)</span>
-                                            </div>
-                                            <div className={styles.usageBarBg}>
-                                                <div
-                                                    className={styles.usageBarFill}
-                                                    style={{ width: `${pct}%` }}
-                                                />
-                                            </div>
-                                        </div>
-                                    )
-                                })}
-                            </div>
+                        {/* Adding minutes to an unlimited event would turn it into a package that has already run out */}
+                        {timed && (
+                            <Row title="Tambah waktu" note="Langsung menambah durasi paket yang sedang berjalan.">
+                                <Button onClick={() => extendEvent(15)}>+15 menit</Button>
+                                <Button onClick={() => extendEvent(30)}>+30 menit</Button>
+                                <Button onClick={() => extendEvent(60)}>+1 jam</Button>
+                            </Row>
                         )}
-                    </div>
+                        <Row title="Laporan sementara" note="Teks siap tempel ke WhatsApp klien.">
+                            <CopyReport event={activeEvent} />
+                        </Row>
+                    </Group>
+
+                    <Group title="Frame yang dipakai">
+                        <Table
+                            head={['Frame', 'Dipakai', 'Porsi']}
+                            empty="Belum ada foto yang selesai di event ini."
+                            rows={activeEvent.frameUsage.map(f => ({ key: f.frameId, cells: [f.frameName, `${f.count} kali`, share(f.count, activeEvent)] }))}
+                        />
+                    </Group>
                 </>
-            )}
-
-            {/* Riwayat Sesi Event Sebelumnya */}
-            <div className={styles.card}>
-                <div className={styles.cardHeader}>
-                    <h3 className={styles.cardTitle}>📜 Riwayat Sesi Event Sebelumnya</h3>
-                    {eventHistory.length > 0 && (
-                        <button
-                            className={styles.btnSecondary}
-                            style={{ color: '#f87171' }}
-                            onClick={() => setShowConfirmClearHistory(true)}
+            ) : (
+                <Group title="Mulai event baru">
+                    <TextRow title="Nama klien atau acara" value={eventName} placeholder="Wedding Sarah & Kevin" onChange={setEventName} />
+                    <Row title="Durasi paket">
+                        <Choice label="Durasi paket" look="bar" value={duration} options={DURATIONS} onChange={setDuration} />
+                    </Row>
+                    {duration === CUSTOM && <NumberRow title="Durasi lainnya" min={1} value={customMinutes} unit="menit" onChange={setCustomMinutes} />}
+                    <div className={styles.start}>
+                        <Button
+                            kind="main"
+                            onClick={() => {
+                                startEvent(eventName, duration === CUSTOM ? customMinutes : duration)
+                                setEventName('')
+                            }}
                         >
-                            🗑️ Hapus Semua Riwayat
-                        </button>
-                    )}
-                </div>
-
-                {eventHistory.length === 0 ? (
-                    <div className={styles.emptyState}>
-                        Belum ada riwayat sesi event yang tersimpan.
+                            Mulai event
+                        </Button>
                     </div>
-                ) : (
-                    <div className={styles.historyList}>
-                        {eventHistory.map((historyItem) => {
-                            const startFormatted = new Date(historyItem.startedAt).toLocaleString('id-ID', {
-                                dateStyle: 'medium',
-                                timeStyle: 'short'
-                            })
-                            const durationMinutesCalc = historyItem.endedAt
-                                ? Math.round((historyItem.endedAt - historyItem.startedAt) / 60000)
-                                : historyItem.durationMinutes
+                </Group>
+            )}
 
-                            return (
-                                <div key={historyItem.id} className={styles.historyItem}>
-                                    <div className={styles.historyLeft}>
-                                        <div className={styles.historyTitle}>
-                                            {historyItem.eventName}
-                                        </div>
-                                        <div className={styles.historyDates}>
-                                            {startFormatted} · Durasi Aktual: ±{durationMinutesCalc} Menit
-                                        </div>
-                                        <div className={styles.historyStats}>
-                                            <span>Sesi Foto: <strong className={styles.historyStatValue}>{historyItem.totalSessions}</strong></span>
-                                            <span>Cetak: <strong className={styles.historyStatValue}>{historyItem.totalPrints} lembar</strong></span>
-                                            <span>Frame: <strong className={styles.historyStatValue}>{historyItem.frameUsage.length} tipe</strong></span>
-                                        </div>
-                                    </div>
-
-                                    <div className={styles.historyActions}>
-                                        <button
-                                            className={styles.btnSecondary}
-                                            onClick={() => handleCopyReport(historyItem)}
-                                            title="Salin Rangkuman"
-                                        >
-                                            📋 Salin Laporan
-                                        </button>
-                                        <button
-                                            className={styles.btnSecondary}
-                                            style={{ color: '#ef4444' }}
-                                            onClick={() => deleteHistoryItem(historyItem.id)}
-                                            title="Hapus Dari Riwayat"
-                                        >
-                                            ✕
-                                        </button>
-                                    </div>
-                                </div>
-                            )
-                        })}
-                    </div>
+            <Group
+                title="Riwayat event"
+                action={eventHistory.length > 0 && (
+                    <Button kind="danger" onClick={() => { if (window.confirm('Hapus semua riwayat event? Data ini tidak bisa dikembalikan.')) clearHistory() }}>
+                        Hapus semua
+                    </Button>
                 )}
-            </div>
-
-            {/* Modal Konfirmasi Akhiri Sesi */}
-            {showConfirmEnd && (
-                <div style={{
-                    position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    background: 'rgba(0, 0, 0, 0.75)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    zIndex: 9999
-                }}>
-                    <div style={{
-                        background: '#111D45',
-                        border: '1px solid rgba(255, 255, 255, 0.15)',
-                        borderRadius: '16px',
-                        padding: '28px',
-                        maxWidth: '440px',
-                        width: '90%',
-                        textAlign: 'center',
-                        boxShadow: '0 20px 40px rgba(0,0,0,0.5)'
-                    }}>
-                        <div style={{ fontSize: '40px', marginBottom: '12px' }}>🛑</div>
-                        <h3 style={{ margin: '0 0 10px', color: '#fff', fontSize: '20px' }}>Akhiri Sesi Event?</h3>
-                        <p style={{ color: '#A9B4D6', fontSize: '14px', lineHeight: 1.5, marginBottom: '24px' }}>
-                            Sesi untuk <strong>"{activeEvent?.eventName}"</strong> akan diakhiri dan datanya akan diarsipkan ke riwayat event.
-                        </p>
-                        <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-                            <button
-                                className={styles.btnSecondary}
-                                onClick={() => setShowConfirmEnd(false)}
-                            >
-                                Batal
-                            </button>
-                            <button
-                                className={styles.btnDanger}
-                                onClick={handleConfirmEndEvent}
-                            >
-                                Ya, Akhiri Sesi
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Modal Konfirmasi Hapus Semua Riwayat */}
-            {showConfirmClearHistory && (
-                <div style={{
-                    position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    background: 'rgba(0, 0, 0, 0.75)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    zIndex: 9999
-                }}>
-                    <div style={{
-                        background: '#111D45',
-                        border: '1px solid rgba(255, 255, 255, 0.15)',
-                        borderRadius: '16px',
-                        padding: '28px',
-                        maxWidth: '420px',
-                        width: '90%',
-                        textAlign: 'center',
-                        boxShadow: '0 20px 40px rgba(0,0,0,0.5)'
-                    }}>
-                        <div style={{ fontSize: '40px', marginBottom: '12px' }}>⚠️</div>
-                        <h3 style={{ margin: '0 0 10px', color: '#fff', fontSize: '20px' }}>Hapus Semua Riwayat?</h3>
-                        <p style={{ color: '#A9B4D6', fontSize: '14px', lineHeight: 1.5, marginBottom: '24px' }}>
-                            Semua catatan riwayat sesi event lampau akan dihapus permanen.
-                        </p>
-                        <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-                            <button
-                                className={styles.btnSecondary}
-                                onClick={() => setShowConfirmClearHistory(false)}
-                            >
-                                Batal
-                            </button>
-                            <button
-                                className={styles.btnDanger}
-                                onClick={() => {
-                                    clearHistory()
-                                    setShowConfirmClearHistory(false)
-                                    showToast('Semua riwayat event telah dibersihkan.')
-                                }}
-                            >
-                                Hapus Semua
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Toast feedback */}
-            {toastMessage && (
-                <div className={styles.toast}>
-                    <span>{toastMessage}</span>
-                </div>
-            )}
-        </div>
+            >
+                <Table
+                    head={['Acara', 'Mulai', 'Lama', 'Sesi foto', 'Cetak', 'Aksi']}
+                    empty="Belum ada event yang selesai."
+                    rows={eventHistory.map(item => ({
+                        key: item.id,
+                        cells: [
+                            item.eventName,
+                            dateTime(item.startedAt),
+                            `${item.endedAt ? Math.round((item.endedAt - item.startedAt) / 60000) : item.durationMinutes} menit`,
+                            item.totalSessions,
+                            `${item.totalPrints} lembar`,
+                            <span className={styles.actions}>
+                                <CopyReport event={item} />
+                                <Button kind="danger" onClick={() => { if (window.confirm(`Hapus riwayat "${item.eventName}"?`)) deleteHistoryItem(item.id) }}>Hapus</Button>
+                            </span>
+                        ]
+                    }))}
+                />
+            </Group>
+        </>
     )
 }

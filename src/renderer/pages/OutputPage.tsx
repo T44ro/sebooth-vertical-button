@@ -333,37 +333,25 @@ function OutputPage(): JSX.Element | null {
                                 }
                             }
 
+                            // Clips are the raw, unrotated stream from any camera: turn them upright with rotate(-rot).
                             const cameraRotation = config.cameraRotation || 0
-                            const isRotated90or270 = cameraRotation === 90 || cameraRotation === 270
-
-                            // EDSDK clips (camera movie / HDMI fallback) are the raw, unrotated sensor picture:
-                            // turn them upright with rotate(-rot) and mirror only like the photos.
-                            const isCaptureCardSource = isVideo && config.cameraMode === 'edsdk'
-
-                            const camRotTransform = isCaptureCardSource
-                                ? `${isMirrored ? 'scaleX(-1) ' : ''}rotate(${-cameraRotation}deg)`
-                                : isVideo && isRotated90or270
-                                    ? `rotate(${cameraRotation}deg) scaleX(-1)`
-                                    : isVideo && cameraRotation === 180
-                                        ? `rotate(180deg) scaleX(-1)`
-                                        : isVideo && isMirrored
-                                            ? `scaleX(-1)`
-                                            : ''
-
-                            const effectiveRotated = isRotated90or270
+                            const sideways = isVideo && (cameraRotation === 90 || cameraRotation === 270)
                             // Raw clips are not cropped yet: show the same centre crop (digital zoom) as the photos/MP4
                             const mediaScale = (photo.scale || 1) * (isVideo ? (config.digitalZoom || 1) : 1)
 
                             const mediaStyle: React.CSSProperties = {
                                 position: 'absolute',
-                                top: isVideo && effectiveRotated ? '50%' : 0,
-                                left: isVideo && effectiveRotated ? '50%' : 0,
-                                width: isVideo && effectiveRotated ? `${slot.height}px` : '100%',
-                                height: isVideo && effectiveRotated ? `${slot.width}px` : '100%',
+                                top: sideways ? '50%' : 0,
+                                left: sideways ? '50%' : 0,
+                                width: sideways ? `${slot.height}px` : '100%',
+                                height: sideways ? `${slot.width}px` : '100%',
                                 objectFit: 'cover',
-                                transform: isVideo && effectiveRotated
-                                    ? `translate(-50%, -50%) ${camRotTransform} translate(${photo.panX || 0}px, ${photo.panY || 0}px) scale(${mediaScale})`
-                                    : `translate(${photo.panX || 0}px, ${photo.panY || 0}px) scale(${mediaScale}) ${camRotTransform}`,
+                                transform: [
+                                    sideways && 'translate(-50%, -50%)',
+                                    isMirrored && 'scaleX(-1)', // like buildComposite: flips the framing along with the picture
+                                    `translate(${photo.panX || 0}px, ${photo.panY || 0}px) scale(${mediaScale})`,
+                                    isVideo && `rotate(${-cameraRotation}deg)`
+                                ].filter(Boolean).join(' '),
                                 transformOrigin: 'center center',
                                 ...filterStyle
                             }

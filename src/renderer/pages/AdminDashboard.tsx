@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import { useFrameStore, useAppConfig, useFilterStore, useSessionStore, useEventSessionStore } from '../stores'
 import { GUARD_ENABLED } from '@shared/guardPins' // guarded builds: merchant keys and queue secret live in Vercel env
 import { DEFAULT_VIEW_ZOOM, WIDE_VIEW_ZOOM, isWideView } from '@shared/viewZoom'
-import { AppConfig, ExposurePreset, FrameConfig, PhotoSlot, PrinterDevice, ChromaKeyConfig } from '@shared/types'
+import { AppConfig, ExposurePreset, FrameConfig, PhotoSlot, PrinterDevice, ChromaKeyConfig, QRSlot } from '@shared/types'
 import { CANON_ISO, CANON_SHUTTER, DEFAULT_EXPOSURE_PRESETS } from '@shared/canonExposure'
 import { v4 as uuidv4 } from 'uuid'
 import { apiHelper, isElectron } from '../lib/apiHelper'
@@ -15,8 +15,81 @@ import { EventSessionTab } from '../components/EventSessionTab/EventSessionTab'
 import styles from './AdminDashboard.module.css'
 import { SeboothLogo } from '../components/brand/SeboothLogo'
 import { AmbientArt, AMBIENT_PALETTES, DEFAULT_AMBIENT_ART } from '../components/brand/AmbientArt'
+import { Address, Button, Choice, Group, Help, Nested, NumberRow, RangeRow, Row, SelectRow, StatusText, Table, TextRow, ToggleRow, type Status } from '../components/Settings/Settings'
+import { CameraTilt, Icon, OrientationArt, RailArt } from '../components/Settings/art'
 
 type DragMode = 'move' | 'resize-se' | 'resize-sw' | 'resize-ne' | 'resize-nw' | 'rotate' | null
+
+type Page = 'event' | 'history' | 'queue' | 'flow' | 'frames' | 'filters' | 'payment' | 'sharing' | 'camera' | 'printer' | 'display' | 'system'
+
+/** Every setting lives on exactly one page. Add new ones to the page that names their subject. */
+const MENU: { label: string; pages: { id: Page; name: string; about: string }[] }[] = [
+    {
+        label: 'Event',
+        pages: [
+            { id: 'event', name: 'Sesi event', about: 'Paket bebas foto: mulai, tambah waktu, akhiri, dan salin laporannya.' },
+            { id: 'history', name: 'Riwayat sesi', about: 'Semua sesi foto yang tercatat di cloud.' },
+            { id: 'queue', name: 'Antrean pelanggan', about: 'Hubungkan booth dengan nomor antrean di website.' }
+        ]
+    },
+    {
+        label: 'Sesi foto',
+        pages: [
+            { id: 'flow', name: 'Alur sesi', about: 'Langkah yang dilewati pelanggan dan lama waktunya.' },
+            { id: 'frames', name: 'Frame', about: 'Atur posisi foto di frame dan pilih mana yang tampil.' },
+            { id: 'filters', name: 'Filter', about: 'Pilihan warna yang muncul setelah foto.' },
+            { id: 'payment', name: 'Pembayaran', about: 'Harga, QRIS, dan paket flipbook.' },
+            { id: 'sharing', name: 'Hasil & berbagi', about: 'Cara pelanggan mengambil file fotonya.' }
+        ]
+    },
+    {
+        label: 'Perangkat',
+        pages: [
+            { id: 'camera', name: 'Kamera', about: 'Sumber foto, eksposur, dan live view.' },
+            { id: 'printer', name: 'Printer', about: 'Cetak otomatis, sisa kertas, dan printer bersama.' },
+            { id: 'display', name: 'Tampilan', about: 'Orientasi layar, halaman awal, tombol fisik, dan maskot.' },
+            { id: 'system', name: 'Sistem', about: 'Identitas booth dan cara aplikasi berjalan di PC ini.' }
+        ]
+    }
+]
+
+const CAMERA_PROPS = [
+    { prop: 'iso', name: 'ISO' },
+    { prop: 'aperture', name: 'Aperture' },
+    { prop: 'shutterspeed', name: 'Shutter speed' },
+    { prop: 'whitebalance', name: 'White balance' }
+] as const
+
+const CORNERS = ['nw', 'ne', 'sw', 'se'] as const
+
+const percent = (v: number): string => `${Math.round(v * 100)}%`
+const seconds = (v: number): string => (v < 60 ? `${v} dtk` : `${Math.floor(v / 60)} mnt${v % 60 ? ` ${v % 60} dtk` : ''}`)
+
+const overlaySrc = (p: string): string => (p.startsWith('http') || p.startsWith('data:') ? p : `file:///${p.replace(/\\/g, '/')}`)
+
+type Box = Pick<PhotoSlot, 'x' | 'y' | 'width' | 'height'>
+
+const slotBox = (box: Box, frame: FrameConfig): React.CSSProperties => ({
+    left: `${(box.x / frame.canvasWidth) * 100}%`,
+    top: `${(box.y / frame.canvasHeight) * 100}%`,
+    width: `${(box.width / frame.canvasWidth) * 100}%`,
+    height: `${(box.height / frame.canvasHeight) * 100}%`
+})
+
+/** Position and size boxes shared by photo and QR slots. `min` is used when a size box is emptied. */
+function BoxFields({ box, min, onChange }: { box: Box; min: [number, number]; onChange: (patch: Partial<Box>) => void }): JSX.Element {
+    const fields = [['x', 'Kiri', 0], ['y', 'Atas', 0], ['width', 'Lebar', min[0]], ['height', 'Tinggi', min[1]]] as const
+    return (
+        <div className={styles.fieldGrid}>
+            {fields.map(([key, label, empty]) => (
+                <label key={key} className={styles.field}>
+                    {label}
+                    <input type="number" value={Math.round(box[key])} onChange={(e) => onChange({ [key]: parseInt(e.target.value) || empty })} />
+                </label>
+            ))}
+        </div>
+    )
+}
 
 function AdminDashboard(): JSX.Element {
     const navigate = useNavigate()
@@ -26,7 +99,7 @@ function AdminDashboard(): JSX.Element {
     const { endSession } = useSessionStore()
     const { activeEvent } = useEventSessionStore()
 
-    const [activeTab, setActiveTab] = useState<'frames' | 'timers' | 'filters' | 'payment' | 'history' | 'sharing' | 'printers' | 'queue' | 'webhook' | 'button-indicator' | 'event'>('frames')
+    const [page, setPage] = useState<Page>('frames')
     const [cloudQueue, setCloudQueue] = useState<any[]>([])
     const [isLoadingQueue, setIsLoadingQueue] = useState(false)
     const [eventsList, setEventsList] = useState<{ id: string; name: string; booth_name: string }[]>([])
@@ -59,23 +132,116 @@ function AdminDashboard(): JSX.Element {
     const [liveViewUrl, setLiveViewUrl] = useState<string | null>(null)
     const [liveViewActive, setLiveViewActive] = useState(false)
     const [liveViewKey, setLiveViewKey] = useState(0)
-    const [isoValues, setIsoValues] = useState<{ current: string; available: string[] }>({ current: '', available: [] })
-    const [apertureValues, setApertureValues] = useState<{ current: string; available: string[] }>({ current: '', available: [] })
-    const [shutterValues, setShutterValues] = useState<{ current: string; available: string[] }>({ current: '', available: [] })
-    const [wbValues, setWbValues] = useState<{ current: string; available: string[] }>({ current: '', available: [] })
+    const [cameraProps, setCameraProps] = useState<Partial<Record<(typeof CAMERA_PROPS)[number]['prop'], { current: string; available: string[] }>>>({})
     const [cameraSettingsLoading, setCameraSettingsLoading] = useState(false)
-    const [captureTestResult, setCaptureTestResult] = useState<string | null>(null)
-    const [exposureStatus, setExposureStatus] = useState<string | null>(null)
+    const [cameraStatus, setCameraStatus] = useState<Status | null>(null)
+    const [exposureStatus, setExposureStatus] = useState<Status | null>(null)
+    const [printServerStatus, setPrintServerStatus] = useState<Status | null>(null)
+    const [bgError, setBgError] = useState('')
 
     const applyExposure = async (preset: ExposurePreset): Promise<void> => {
-        setExposureStatus('Memasang ke kamera...')
+        setExposureStatus({ tone: 'busy', text: 'Memasang ke kamera...' })
         const iso = await window.api.camera.setProperty('iso', preset.iso)
         const shutter = await window.api.camera.setProperty('shutterspeed', preset.shutter)
         setExposureStatus(iso.data && shutter.data
-            ? `Terpasang: ISO ${preset.iso}, ${preset.shutter}`
-            : 'Gagal memasang. Pastikan kamera menyala, terhubung, dan dial di mode M.')
+            ? { tone: 'ok', text: `Terpasang: ISO ${preset.iso}, ${preset.shutter}` }
+            : { tone: 'error', text: 'Gagal memasang. Pastikan kamera menyala, terhubung, dan dial di mode M.' })
     }
     const liveViewTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+    useEffect(() => () => { if (liveViewTimerRef.current) clearInterval(liveViewTimerRef.current) }, [])
+
+    const selectCameraMode = async (mode: AppConfig['cameraMode']): Promise<void> => {
+        updateConfig({ cameraMode: mode })
+        setCameraConnected(false)
+        setCameraStatus(null)
+        if (!isElectron) return
+        if (mode === 'mock') await window.api.camera.useMock()
+        else if (mode === 'ptp') await window.api.camera.useDirectPtp()
+        else if (mode === 'edsdk') await window.api.camera.useCanonEdsdk()
+        else await window.api.camera.useReal()
+    }
+
+    const loadCameraProps = async (): Promise<void> => {
+        setCameraSettingsLoading(true)
+        try {
+            const results = await Promise.all(CAMERA_PROPS.map(({ prop }) => window.api.camera.getAvailableValues(prop)))
+            results.forEach((r, i) => {
+                if (r.success && r.data) setCameraProps(prev => ({ ...prev, [CAMERA_PROPS[i].prop]: r.data }))
+            })
+        } catch (e) {
+            console.error('Failed to load camera settings:', e)
+        }
+        setCameraSettingsLoading(false)
+    }
+
+    const startAdminLiveView = async (): Promise<void> => {
+        try {
+            await window.api.camera.startLiveView()
+            const urlResult = await window.api.camera.getLiveViewUrl()
+            if (urlResult.success && urlResult.data) {
+                setLiveViewUrl(urlResult.data)
+                setLiveViewActive(true)
+                if (liveViewTimerRef.current) clearInterval(liveViewTimerRef.current)
+                liveViewTimerRef.current = setInterval(() => setLiveViewKey(k => k + 1), 200)
+            }
+        } catch (e) {
+            console.error('Failed to start live view:', e)
+        }
+    }
+
+    const stopAdminLiveView = async (): Promise<void> => {
+        if (liveViewTimerRef.current) { clearInterval(liveViewTimerRef.current); liveViewTimerRef.current = null }
+        await window.api.camera.stopLiveView()
+        setLiveViewActive(false)
+        setLiveViewUrl(null)
+    }
+
+    const connectCamera = async (): Promise<void> => {
+        const digiCam = config.cameraMode === 'ptp'
+        setCameraConnecting(true)
+        setCameraStatus(null)
+        try {
+            const result = await window.api.camera.connect(digiCam ? 'digicam_http_0' : 'canon_edsdk_0')
+            if (result.success) {
+                setCameraConnected(true)
+                if (digiCam) {
+                    await loadCameraProps()
+                    await startAdminLiveView()
+                }
+            } else {
+                setCameraStatus({ tone: 'error', text: `Gagal menyambungkan: ${result.error || 'kamera tidak menjawab'}` })
+            }
+        } catch (e: any) {
+            setCameraStatus({ tone: 'error', text: `Gagal menyambungkan: ${e.message}` })
+        }
+        setCameraConnecting(false)
+    }
+
+    const testCapture = async (): Promise<void> => {
+        setCameraStatus({ tone: 'busy', text: 'Menjepret...' })
+        try {
+            const result = await window.api.camera.capture('admin_test')
+            // The CLI mode only triggers the shutter and reports no file
+            const ok = result.success && (config.cameraMode === 'dslr' || result.data?.success)
+            setCameraStatus(ok
+                ? { tone: 'ok', text: result.data?.imagePath ? `Berhasil. Foto tersimpan di ${result.data.imagePath}` : 'Berhasil, shutter terpicu.' }
+                : { tone: 'error', text: `Gagal: ${result.data?.error || result.error || 'kamera tidak menjawab'}` })
+        } catch (e: any) {
+            setCameraStatus({ tone: 'error', text: `Gagal: ${e.message}` })
+        }
+    }
+
+    const testPrintServer = async (): Promise<void> => {
+        setPrintServerStatus({ tone: 'busy', text: 'Mencoba...' })
+        try {
+            const result = await window.api.printer.checkPrintServer(config.printServerUrl)
+            setPrintServerStatus(result.success && result.data?.online
+                ? { tone: 'ok', text: `Tersambung ke ${result.data.deviceName}. Printer ${result.data.printerName}, ${result.data.queueLength} cetakan di antrean.` }
+                : { tone: 'error', text: `Tidak tersambung: ${result.data?.error || result.error || 'alamat tidak menjawab'}` })
+        } catch (e: any) {
+            setPrintServerStatus({ tone: 'error', text: `Tidak tersambung: ${e.message}` })
+        }
+    }
 
     const canvasRef = useRef<HTMLDivElement>(null)
     const indicatorCanvasRef = useRef<HTMLDivElement>(null)
@@ -134,26 +300,18 @@ function AdminDashboard(): JSX.Element {
         fetchIp()
     }, [])
 
-    // Polling handler mapping to activeTab
+    // Upload queue and print jobs refresh while their page is open
     useEffect(() => {
-        if (activeTab === 'queue') {
-            fetchCloudQueue()
-        }
-        if (activeTab === 'printers') {
-            fetchPrintData()
-        }
-        
-        const intervalId = setInterval(() => {
-            if (activeTab === 'queue') fetchCloudQueue()
-            if (activeTab === 'printers') fetchPrintData()
-        }, 5000)
-        
+        const refresh = page === 'sharing' ? fetchCloudQueue : page === 'printer' ? fetchPrintData : null
+        if (!refresh) return
+        refresh()
+        const intervalId = setInterval(refresh, 5000)
         return () => clearInterval(intervalId)
-    }, [activeTab])
+    }, [page])
 
-    // Fetch queue events from Supabase when queue tab is selected
+    // Fetch queue events from Supabase for the event picker
     useEffect(() => {
-        if (activeTab === 'queue') {
+        if (page === 'queue') {
             const fetchEvents = async () => {
                 setIsLoadingEvents(true)
                 try {
@@ -173,7 +331,7 @@ function AdminDashboard(): JSX.Element {
             }
             fetchEvents()
         }
-    }, [activeTab])
+    }, [page])
 
     // Fetch available printers
     useEffect(() => {
@@ -187,45 +345,35 @@ function AdminDashboard(): JSX.Element {
         fetchPrinters()
     }, [])
 
-    // Fetch video devices (webcams/capture cards)
-    useEffect(() => {
-        const fetchDevices = async () => {
-            setIsLoadingDevices(true)
+    // Video devices (webcams/capture cards)
+    const fetchVideoDevices = useCallback(async () => {
+        setIsLoadingDevices(true)
+        try {
+            // Request permissions first to get proper device labels
+            let stream: MediaStream | null = null
             try {
-                // Request permissions first to get proper device labels
-                let stream = null;
-                try {
-                    stream = await navigator.mediaDevices.getUserMedia({ video: true })
-                } catch (e) {
-                    console.warn('Initial getUserMedia failed, device labels might be generic:', e)
-                }
-                
-                const devices = await navigator.mediaDevices.enumerateDevices()
-                const videoInputs = devices.filter(device => device.kind === 'videoinput')
-                setVideoDevices(videoInputs)
-                
-                // Stop the temporary stream
-                if (stream) {
-                    stream.getTracks().forEach(track => track.stop())
-                }
-            } catch (err) {
-                console.error('Error fetching video devices:', err)
-                setVideoDevices([])
-            } finally {
-                setIsLoadingDevices(false)
+                stream = await navigator.mediaDevices.getUserMedia({ video: true })
+            } catch (e) {
+                console.warn('Initial getUserMedia failed, device labels might be generic:', e)
             }
+            const devices = await navigator.mediaDevices.enumerateDevices()
+            setVideoDevices(devices.filter(device => device.kind === 'videoinput'))
+            stream?.getTracks().forEach(track => track.stop())
+        } catch (err) {
+            console.error('Error fetching video devices:', err)
+            setVideoDevices([])
+        } finally {
+            setIsLoadingDevices(false)
         }
-        if (activeTab === 'printers') {
-            fetchDevices()
-            
-            // Auto-refresh devices when hardware configuration changes (connecting/disconnecting camera)
-            navigator.mediaDevices.addEventListener('devicechange', fetchDevices)
-            return () => {
-                navigator.mediaDevices.removeEventListener('devicechange', fetchDevices)
-            }
-        }
-        return undefined
-    }, [activeTab])
+    }, [])
+
+    useEffect(() => {
+        // navigator.mediaDevices is missing on a phone browser (plain http)
+        if (page !== 'camera' || !navigator.mediaDevices) return
+        fetchVideoDevices()
+        navigator.mediaDevices.addEventListener('devicechange', fetchVideoDevices)
+        return () => navigator.mediaDevices.removeEventListener('devicechange', fetchVideoDevices)
+    }, [page, fetchVideoDevices])
 
     const selectedFrame = frames.find(f => f.id === selectedFrameId)
 
@@ -389,13 +537,19 @@ function AdminDashboard(): JSX.Element {
         return () => window.removeEventListener('keydown', handleKeyDown)
     }, [undo, redo])
 
-    // Load session history when tab is active
+    // Load session history while its page is open
     useEffect(() => {
-        if (activeTab === 'history') {
+        if (page === 'history') {
             loadHistory()
         }
-    }, [activeTab, historyPage])
+    }, [page, historyPage])
 
+
+    // Same portal page the customer's QR opens
+    const galleryUrl = (sessionId: string): string | undefined => {
+        const portal = config.cloudPortalUrl?.trim().replace(/\/$/, '')
+        return portal ? `${/^https?:/i.test(portal) ? '' : 'https://'}${portal}/access/${sessionId}` : undefined
+    }
 
     const loadHistory = async () => {
         setIsLoadingHistory(true)
@@ -412,16 +566,15 @@ function AdminDashboard(): JSX.Element {
         const allResult = await getSessionHistory({ limit: 10000, offset: 0 })
         if (!('data' in allResult) || allResult.data.length === 0) return
 
-        const headers = ['No', 'Session ID', 'Email', 'Frame', 'Print Count', 'Gallery URL', 'Tanggal', 'Jam']
+        const headers = ['No', 'Session ID', 'Event', 'Diklaim', 'Galeri', 'Tanggal', 'Jam']
         const rows = allResult.data.map((item, index) => {
             const d = new Date(item.created_at)
             return [
                 index + 1,
-                item.session_id || item.id,
-                item.email || '-',
-                item.frame_name || '-',
-                item.print_count,
-                item.gallery_url || '-',
+                item.id,
+                item.event_name || '-',
+                item.is_claimed ? 'Ya' : 'Belum',
+                galleryUrl(item.id) || '-',
                 d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }),
                 d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
             ]
@@ -645,7 +798,7 @@ function AdminDashboard(): JSX.Element {
     // Handle frame upload
     const handleFrameUpload = async (): Promise<void> => {
         const result = await window.api.system.openFileDialog({
-            title: 'Select Frame Overlay',
+            title: 'Pilih gambar frame',
             filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg'] }]
         })
 
@@ -698,7 +851,7 @@ function AdminDashboard(): JSX.Element {
     // Handle filter upload
     const handleFilterUpload = async (): Promise<void> => {
         const result = await window.api.system.openFileDialog({
-            title: 'Select LUT Filter',
+            title: 'Pilih file filter',
             filters: [{ name: 'CUBE Files', extensions: ['cube', 'CUBE'] }]
         })
 
@@ -712,13 +865,11 @@ function AdminDashboard(): JSX.Element {
 
     // Handle custom background upload
     const handleBgUpload = async (mode: 'landscape' | 'portrait'): Promise<void> => {
-        if (!(window as any).api) {
-            alert('Background customization is only available when configuring directly on the photobooth machine.')
-            return
-        }
+        if (!isElectron) return
+        setBgError('')
 
         const result = await (window as any).api.system.openFileDialog({
-            title: `Select Custom ${mode === 'landscape' ? 'Landscape' : 'Portrait'} Background`,
+            title: `Pilih latar ${mode}`,
             filters: [{ name: 'Images & Videos', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov'] }]
         })
 
@@ -750,7 +901,7 @@ function AdminDashboard(): JSX.Element {
                         }
                     } else {
                         console.error('Failed to copy custom background:', copyRes.error)
-                        alert(`Failed to copy background file: ${copyRes.error}`)
+                        setBgError(`File latar gagal disalin: ${copyRes.error}`)
                     }
                 }
             } catch (e) {
@@ -823,9 +974,25 @@ function AdminDashboard(): JSX.Element {
         }
     }
 
+    const patchQRSlot = (slotId: string, patch: Partial<QRSlot>): void => {
+        if (!selectedFrame) return
+        if (slotId === 'legacy-qr') updateFrame(selectedFrame.id, { qrSlot: { ...selectedFrame.qrSlot!, ...patch } })
+        else updateQRSlot(selectedFrame.id, slotId, patch)
+    }
+
+    const handleDeleteFrame = (): void => {
+        if (!selectedFrame || !window.confirm(`Hapus frame "${selectedFrame.name}"?`)) return
+        // A deleted frame left in this list would count as "chosen" and hide every other frame from customers
+        if (config.activeFrameIds.includes(selectedFrame.id)) {
+            updateConfig({ activeFrameIds: config.activeFrameIds.filter(id => id !== selectedFrame.id) })
+        }
+        setSelectedFrameId(frames.find(f => f.id !== selectedFrame.id)?.id ?? null)
+        deleteFrame(selectedFrame.id)
+    }
+
     // Clear all slots
     const handleClearAllSlots = (): void => {
-        if (selectedFrame && window.confirm('Are you sure you want to delete all slots?')) {
+        if (selectedFrame && window.confirm('Hapus semua slot foto di frame ini?')) {
             selectedFrame.slots.forEach(slot => {
                 deleteSlot(selectedFrame.id, slot.id)
             })
@@ -880,6 +1047,17 @@ function AdminDashboard(): JSX.Element {
         }
     }
 
+    const pageInfo = MENU.flatMap(g => g.pages).find(p => p.id === page)!
+    const shownFrames = config.activeFrameIds.length > 0 ? frames.filter(f => config.activeFrameIds.includes(f.id)) : frames
+    const boothCode = config.boothCode || 'B1'
+    const deviceName = config.deviceName || 'Booth A'
+    const lanAddress = `http://${localIp || '?.?.?.?'}:5050`
+    const art = { ...DEFAULT_AMBIENT_ART, ...config.landingArt }
+    const setArt = (patch: Partial<typeof art>) => updateConfig({ landingArt: { ...art, ...patch } })
+    const railPositions = config.buttonRailPositions || [22, 50, 78]
+    const printMode = config.printServerEnabled ? 'server' : config.printClientEnabled ? 'client' : 'local'
+    const exposure = config.exposurePreset === 'indoor' || config.exposurePreset === 'outdoor' ? config.exposurePreset : 'manual'
+
     return (
         <motion.div
             className={styles.container}
@@ -887,243 +1065,782 @@ function AdminDashboard(): JSX.Element {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
         >
-            {/* Header */}
-            <header className={styles.header}>
-                <button className={styles.backButton} onClick={() => setIsConfirmModalOpen(true)}>
-                    ← Back
+            <nav className={styles.menu} aria-label="Menu pengaturan">
+                <button type="button" className={styles.back} onClick={() => setIsConfirmModalOpen(true)}>
+                    <Icon name="back" />
+                    Halaman awal
                 </button>
-                <h1 className={styles.brandTitle}>
+                <div className={styles.brand}>
                     <SeboothLogo variant="mini" className={styles.brandMark} label="Sebooth" />
-                    Sebooth Admin
-                </h1>
-                <div className={styles.headerActions}>
-                    {activeEvent && (
-                        <button
-                            type="button"
-                            onClick={() => setActiveTab('event')}
-                            style={{
-                                fontSize: '13px',
-                                background: 'rgba(16, 185, 129, 0.15)',
-                                border: '1px solid #10b981',
-                                color: '#10b981',
-                                padding: '4px 12px',
-                                borderRadius: '20px',
-                                marginRight: '10px',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '6px'
-                            }}
-                        >
-                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 6px #10b981' }} />
-                            Event Aktif: {activeEvent.eventName}
-                        </button>
-                    )}
-                    <span style={{ fontSize: '14px', color: '#10b981', marginRight: '15px', fontWeight: 'bold' }}>
-                        Tersimpan otomatis
-                    </span>
+                    <div>
+                        <strong>Admin Sebooth</strong>
+                        <span>{deviceName}, kode {boothCode}</span>
+                    </div>
                 </div>
-            </header>
 
-            {/* Tabs */}
-            <nav className={styles.tabs}>
-                <button
-                    className={`${styles.tab} ${activeTab === 'event' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('event')}
-                >
-                    ⏱️ Sesi Event {activeEvent ? '🟢' : ''}
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'frames' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('frames')}
-                >
-                    Frames
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'timers' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('timers')}
-                >
-                    Timers
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'filters' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('filters')}
-                >
-                    Filters
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'payment' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('payment')}
-                >
-                    Payment
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'history' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('history')}
-                >
-                    History
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'sharing' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('sharing')}
-                >
-                    Sharing
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'printers' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('printers')}
-                >
-                    Printers
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'queue' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('queue')}
-                >
-                    Cloud Queue
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'webhook' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('webhook')}
-                >
-                    Queue Integration
-                </button>
-                <button
-                    className={`${styles.tab} ${activeTab === 'button-indicator' ? styles.active : ''}`}
-                    onClick={() => setActiveTab('button-indicator')}
-                >
-                    Tombol Fisik
-                </button>
+                <div className={styles.menuList}>
+                    {MENU.map(group => (
+                        <div key={group.label} role="group" aria-label={group.label}>
+                            <p>{group.label}</p>
+                            {group.pages.map(p => (
+                                <button
+                                    key={p.id}
+                                    type="button"
+                                    className={styles.menuItem}
+                                    aria-current={p.id === page ? 'page' : undefined}
+                                    onClick={() => setPage(p.id)}
+                                >
+                                    <Icon name={p.id} />
+                                    {p.name}
+                                    {p.id === 'event' && activeEvent && <span className={styles.running}>berjalan</span>}
+                                </button>
+                            ))}
+                        </div>
+                    ))}
+                </div>
+
+                {/* Phone: the menu folds into the platform's own picker */}
+                <select className={styles.menuSelect} aria-label="Pindah halaman" value={page} onChange={(e) => setPage(e.target.value as Page)}>
+                    {MENU.map(group => (
+                        <optgroup key={group.label} label={group.label}>
+                            {group.pages.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        </optgroup>
+                    ))}
+                </select>
             </nav>
 
-            {/* Content */}
-            <main className={styles.content}>
-                {activeTab === 'frames' && (
-                    <div className={styles.framesTab}>
-                        {/* Frame List */}
-                        <aside className={styles.frameList}>
-                            <div className={styles.listHeader}>
-                                <h3>Frames</h3>
-                                <button className={styles.addButton} onClick={handleFrameUpload}>
-                                    + Add
-                                </button>
-                            </div>
+            <main className={styles.pane} key={page}>
+                <header className={styles.paneHead}>
+                    <div>
+                        <h1>{pageInfo.name}</h1>
+                        <p>{pageInfo.about}</p>
+                    </div>
+                    {page !== 'event' && page !== 'history' && <span className={styles.saved}>Tersimpan otomatis</span>}
+                </header>
 
-                            <div className={styles.frameItems}>
-                                {frames.map(frame => (
-                                    <div
-                                        key={frame.id}
-                                        className={`${styles.frameItem} ${frame.id === selectedFrameId ? styles.selected : ''}`}
-                                        onClick={() => setSelectedFrameId(frame.id)}
-                                    >
-                                        <div className={styles.framePreview}>
-                                            <img
-                                                src={frame.overlayPath.startsWith('http') || frame.overlayPath.startsWith('data:') ? frame.overlayPath : `file:///${frame.overlayPath.replace(/\\/g, '/')}`}
-                                                alt={frame.name}
+                {page === 'event' && <div className={styles.page}><EventSessionTab /></div>}
+
+                {page === 'history' && (
+                    <div className={styles.page}>
+                        <Group
+                            title={`${historyTotal} sesi`}
+                            action={
+                                <div className={styles.actions}>
+                                    <Button onClick={loadHistory} disabled={isLoadingHistory}>Muat ulang</Button>
+                                    <Button onClick={exportToCSV} disabled={isLoadingHistory || historyTotal === 0}>Ekspor CSV</Button>
+                                </div>
+                            }
+                        >
+                            <Table
+                                head={['Tanggal', 'Jam', 'Event', 'Foto diambil', 'Galeri']}
+                                empty={isLoadingHistory ? 'Memuat riwayat...' : 'Belum ada sesi. Sesi muncul di sini setelah pelanggan selesai foto.'}
+                                rows={historyData.map(item => {
+                                    const at = new Date(item.created_at)
+                                    return {
+                                        key: item.id,
+                                        cells: [
+                                            at.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }),
+                                            at.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+                                            item.event_name || '-',
+                                            item.is_claimed ? 'Sudah' : 'Belum',
+                                            galleryUrl(item.id) ? <a href={galleryUrl(item.id)} target="_blank" rel="noopener noreferrer">Buka</a> : '-'
+                                        ]
+                                    }
+                                })}
+                            />
+                            {historyTotal > 20 && (
+                                <div className={styles.pagination}>
+                                    <Button onClick={() => setHistoryPage(p => Math.max(0, p - 1))} disabled={historyPage === 0}>Sebelumnya</Button>
+                                    <span>Halaman {historyPage + 1} dari {Math.ceil(historyTotal / 20)}</span>
+                                    <Button onClick={() => setHistoryPage(p => p + 1)} disabled={(historyPage + 1) * 20 >= historyTotal}>Berikutnya</Button>
+                                </div>
+                            )}
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'queue' && (
+                    <div className={styles.page}>
+                        <Group title="Antrean dari website">
+                            <ToggleRow
+                                title="Mode antrean"
+                                note="Halaman awal menampilkan nomor antrean yang dipanggil dari website."
+                                checked={config.queueEnabled || false}
+                                onChange={(on) => updateConfig({ queueEnabled: on })}
+                            />
+                            {(isLoadingEvents || eventsList.length > 0) && (
+                                <SelectRow
+                                    title="Event"
+                                    value={eventsList.some(e => e.id === config.queueEventId) ? config.queueEventId : ''}
+                                    placeholder={isLoadingEvents ? 'Memuat daftar event...' : 'Pilih event'}
+                                    options={eventsList.map(e => ({ value: e.id, label: `${e.name} (${e.booth_name})` }))}
+                                    onChange={(id) => updateConfig({ queueEventId: id })}
+                                />
+                            )}
+                            <TextRow
+                                title="ID event"
+                                note="Terisi sendiri kalau event dipilih dari daftar."
+                                value={config.queueEventId || ''}
+                                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                                onChange={(v) => updateConfig({ queueEventId: v })}
+                            />
+                            <TextRow
+                                title="Alamat website"
+                                value={config.queueApiUrl || 'https://www.sebooth.in'}
+                                placeholder="https://www.sebooth.in"
+                                onChange={(v) => updateConfig({ queueApiUrl: v })}
+                            />
+                            {!GUARD_ENABLED && (
+                                <TextRow
+                                    title="Kunci webhook"
+                                    note="Harus sama dengan QUEUE_WEBHOOK_SECRET di website."
+                                    secret
+                                    value={config.queueWebhookSecret || ''}
+                                    onChange={(v) => updateConfig({ queueWebhookSecret: v })}
+                                />
+                            )}
+                            <Help title="Cara kerjanya">
+                                <ol>
+                                    <li>Nyalakan mode antrean dan pilih event dari website.</li>
+                                    <li>Halaman awal booth berubah jadi layar antrean.</li>
+                                    <li>Saat tiket dipanggil, layar menampilkan nomornya.</li>
+                                    <li>Petugas menekan "Mulai Sesi", lalu sesi foto berjalan.</li>
+                                    <li>Setelah sesi selesai, antrean di website lanjut sendiri.</li>
+                                </ol>
+                            </Help>
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'flow' && (
+                    <div className={styles.page}>
+                        <Group title="Event ramai">
+                            <ToggleRow
+                                title="Mode konser"
+                                note="Petugas memilih frame, pelanggan foto dan ulang foto dalam satu jatah waktu, lalu cetak. Halaman pembayaran, filter, dan berbagi dilewati."
+                                checked={config.concertMode || false}
+                                onChange={(on) => updateConfig({ concertMode: on })}
+                            />
+                            {config.concertMode && (
+                                <Nested>
+                                    <NumberRow title="Jatah waktu foto dan ulang foto" unit="detik" min={60} max={900} value={config.concertSessionSeconds ?? 240} onChange={(v) => updateConfig({ concertSessionSeconds: v })} />
+                                    <NumberRow title="Strip per sesi" note="Kelipatan 2, karena satu lembar dipotong jadi dua strip." unit="strip" min={2} step={2} value={config.concertPrintQuantity ?? 2} onChange={(v) => updateConfig({ concertPrintQuantity: v })} />
+                                    <NumberRow title="Nomor sesi terakhir" note={`Label loket berikutnya: ${boothCode}-${String((config.concertCounter || 0) + 1).padStart(3, '0')}. Kode booth diatur di Sistem.`} min={0} value={config.concertCounter ?? 0} onChange={(v) => updateConfig({ concertCounter: v })} />
+                                </Nested>
+                            )}
+                            {config.concertMode && (!config.cloudPortalUrl || config.sharingMode !== 'cloud') && (
+                                <StatusText tone="warn">QR di strip belum bisa dibuka dari luar venue. Di Hasil & berbagi, pilih "Lewat internet" dan isi alamat portal.</StatusText>
+                            )}
+                            {config.concertMode && !config.printClientEnabled && (
+                                <StatusText tone="warn">Booth konser sebaiknya mengirim cetakan ke printer loket. Atur di Printer, pilih "Kirim ke booth lain".</StatusText>
+                            )}
+                        </Group>
+
+                        <Group title="Sebelum dan saat foto">
+                            <ToggleRow
+                                title="Lewati tutorial"
+                                note="Setelah pelanggan menekan mulai, sesi langsung ke pilihan frame."
+                                checked={config.skipTutorial || false}
+                                onChange={(on) => updateConfig({ skipTutorial: on })}
+                            />
+                            <ToggleRow
+                                title="Hitung mundur"
+                                note="Kalau mati, foto langsung diambil begitu tombol ditekan."
+                                checked={config.timerEnabled}
+                                onChange={(on) => updateConfig({ timerEnabled: on })}
+                            />
+                            <RangeRow title="Lama hitung mundur" disabled={!config.timerEnabled} min={3} max={10} value={config.countdownDuration} format={seconds} onChange={(v) => updateConfig({ countdownDuration: v })} />
+                            <RangeRow title="Foto ditampilkan setelah jepret" min={1} max={5} value={config.previewDuration} format={seconds} onChange={(v) => updateConfig({ previewDuration: v })} />
+                            <ToggleRow
+                                title="Mirror otomatis"
+                                note="Foto langsung tampil dan tercetak seperti selfie. Pelanggan tetap bisa mematikannya saat mengecek foto."
+                                checked={config.mirrorOutput || false}
+                                onChange={(on) => updateConfig({ mirrorOutput: on })}
+                            />
+                        </Group>
+
+                        <Group title="Batas waktu per halaman">
+                            <ToggleRow
+                                title="Pakai batas waktu"
+                                note="Sisa waktunya tampil di bagian atas halaman."
+                                checked={config.sessionTimerEnabled}
+                                onChange={(on) => updateConfig({ sessionTimerEnabled: on })}
+                            />
+                            <RangeRow title="Pilih frame" disabled={!config.sessionTimerEnabled} min={30} max={180} step={15} value={config.frameSelectionTimeout} format={seconds} onChange={(v) => updateConfig({ frameSelectionTimeout: v })} />
+                            <RangeRow title="Pembayaran" note={config.paymentEnabled ? undefined : 'Pembayaran sedang mati.'} disabled={!config.paymentEnabled} min={60} max={600} step={30} value={config.paymentTimeout} format={seconds} onChange={(v) => updateConfig({ paymentTimeout: v })} />
+                            <RangeRow title="Foto" disabled={!config.sessionTimerEnabled} min={60} max={300} step={30} value={config.captureTimeout} format={seconds} onChange={(v) => updateConfig({ captureTimeout: v })} />
+                            <RangeRow title="Filter dan hasil" disabled={!config.sessionTimerEnabled} min={30} max={180} step={15} value={config.postProcessingTimeout} format={seconds} onChange={(v) => updateConfig({ postProcessingTimeout: v })} />
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'filters' && (
+                    <div className={styles.page}>
+                        <Group title={`${filters.length} filter`} action={<Button kind="main" onClick={handleFilterUpload} disabled={!isElectron}>Tambah file .cube</Button>}>
+                            {filters.map(filter => (
+                                <Row key={filter.id} title={filter.name} note={filter.cubePath?.split(/[\\/]/).pop()}>
+                                    <Button kind="danger" onClick={() => removeFilter(filter.id)}>Hapus</Button>
+                                </Row>
+                            ))}
+                            {filters.length === 0 && <Row title="Belum ada filter" note="Tambahkan file LUT .cube, nanti muncul sebagai pilihan warna setelah foto." />}
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'payment' && (
+                    <div className={styles.page}>
+                        <Group title="QRIS">
+                            <ToggleRow
+                                title="Minta pembayaran sebelum foto"
+                                note="Kalau mati, sesi foto gratis."
+                                checked={config.paymentEnabled}
+                                onChange={(on) => updateConfig({ paymentEnabled: on })}
+                            />
+                            <NumberRow title="Harga satu sesi" note="Termasuk satu cetakan 4R." unit="Rp" disabled={!config.paymentEnabled} min={0} step={1000} value={config.sessionPrice} onChange={(v) => updateConfig({ sessionPrice: v })} />
+                            <NumberRow title="Harga cetak tambahan" note="Per 2 strip tambahan." unit="Rp" disabled={!config.paymentEnabled} min={0} step={1000} value={config.additionalPrintPrice} onChange={(v) => updateConfig({ additionalPrintPrice: v })} />
+                            <Row title="Penyedia" note={GUARD_ENABLED ? 'Kuncinya diatur di server (Vercel).' : undefined} disabled={!config.paymentEnabled}>
+                                <Choice
+                                    label="Penyedia pembayaran"
+                                    look="bar"
+                                    disabled={!config.paymentEnabled}
+                                    value={config.paymentGateway || 'midtrans'}
+                                    options={[{ value: 'midtrans', label: 'Midtrans' }, { value: 'doku', label: 'DOKU' }]}
+                                    onChange={(v) => updateConfig({ paymentGateway: v })}
+                                />
+                            </Row>
+                            {!GUARD_ENABLED && (
+                                <Nested>
+                                    {config.paymentGateway === 'doku' ? (
+                                        <>
+                                            <TextRow title="Client ID" disabled={!config.paymentEnabled} value={config.dokuClientId} placeholder="MCH-xxx atau GPP-xxx" onChange={(v) => updateConfig({ dokuClientId: v })} />
+                                            <TextRow title="Secret key" secret disabled={!config.paymentEnabled} value={config.dokuSecretKey} placeholder="SK-xxx" onChange={(v) => updateConfig({ dokuSecretKey: v })} />
+                                            <ToggleRow title="Mode sandbox" note="Pembayaran percobaan, uang tidak benar-benar terpotong." disabled={!config.paymentEnabled} checked={config.dokuSandbox} onChange={(on) => updateConfig({ dokuSandbox: on })} />
+                                        </>
+                                    ) : (
+                                        <>
+                                            <TextRow title="Client key" disabled={!config.paymentEnabled} value={config.midtransClientKey} placeholder="SB-Mid-client-xxx" onChange={(v) => updateConfig({ midtransClientKey: v })} />
+                                            <TextRow title="Server key" secret disabled={!config.paymentEnabled} value={config.midtransServerKey} placeholder="SB-Mid-server-xxx" onChange={(v) => updateConfig({ midtransServerKey: v })} />
+                                        </>
+                                    )}
+                                </Nested>
+                            )}
+                        </Group>
+
+                        <Group title="Flipbook">
+                            <ToggleRow
+                                title="Tawarkan paket flipbook"
+                                note="DSLR mengambil foto beruntun, lalu dicetak jadi buku kecil."
+                                checked={config.flipbookEnabled || false}
+                                onChange={(on) => updateConfig({ flipbookEnabled: on })}
+                            />
+                            {config.flipbookEnabled && (
+                                <Nested>
+                                    <NumberRow title="Harga paket" unit="Rp" min={0} step={1000} value={config.flipbookPrice ?? 50000} onChange={(v) => updateConfig({ flipbookPrice: v })} />
+                                    <RangeRow title="Lembar 4R" note={`Jadi ${(config.flipbookSheets ?? 6) * 4} halaman.`} min={1} max={15} value={config.flipbookSheets ?? 6} format={(v) => `${v} lembar`} onChange={(v) => updateConfig({ flipbookSheets: v })} />
+                                    <RangeRow title="Lama foto beruntun" min={2} max={15} value={config.flipbookDurationSec ?? 4} format={seconds} onChange={(v) => updateConfig({ flipbookDurationSec: v })} />
+                                </Nested>
+                            )}
+                            <Help title="Cara merakit flipbook">
+                                <p>Satu lembar 4R berisi 4 halaman, dan halaman pertama jadi sampul. Potong tumpukannya sekali di tengah, lalu taruh bagian bawah di belakang.</p>
+                            </Help>
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'sharing' && (
+                    <div className={styles.page}>
+                        <Group title="Cara pelanggan mengambil foto">
+                            <Choice
+                                label="Cara pelanggan mengambil foto"
+                                value={config.sharingMode || 'cloud'}
+                                options={[
+                                    { value: 'cloud', label: 'Lewat internet', note: 'QR membuka galeri di website. HP pelanggan harus punya internet.' },
+                                    { value: 'local', label: 'Lewat WiFi booth', note: 'HP pelanggan tersambung ke hotspot PC ini dan mengunduh langsung, tanpa internet.' }
+                                ]}
+                                onChange={(v) => updateConfig({ sharingMode: v })}
+                            />
+                            {config.sharingMode === 'local' ? (
+                                <>
+                                    <TextRow title="Nama WiFi hotspot" value={config.wifiSsid || ''} placeholder="Sebooth_WiFi" onChange={(v) => updateConfig({ wifiSsid: v })} />
+                                    <TextRow title="Password WiFi" note="Dipakai di QR supaya HP langsung tersambung." value={config.wifiPassword || ''} onChange={(v) => updateConfig({ wifiPassword: v })} />
+                                </>
+                            ) : (
+                                <TextRow title="Alamat portal" note="Website yang dibuka dari QR." value={config.cloudPortalUrl || ''} placeholder="https://www.sebooth.in" onChange={(v) => updateConfig({ cloudPortalUrl: v })} />
+                            )}
+                        </Group>
+
+                        <Group
+                            title="Antrean upload"
+                            note="File yang menunggu dikirim ke cloud."
+                            action={<Button onClick={fetchCloudQueue} disabled={isLoadingQueue}>Muat ulang</Button>}
+                        >
+                            <Table
+                                head={['Jenis', 'Tujuan', 'Percobaan']}
+                                empty={isElectron ? 'Tidak ada yang menunggu. Semua foto dan video sudah terkirim.' : 'Antrean upload hanya bisa dilihat di PC booth.'}
+                                rows={cloudQueue.map(item => ({
+                                    key: item.id,
+                                    cells: [
+                                        item.mimeType?.includes('video') ? 'Video' : item.mimeType?.includes('image/gif') ? 'GIF' : 'Foto',
+                                        item.destinationPath || '-',
+                                        `${item.retryCount || 0} kali`
+                                    ]
+                                }))}
+                            />
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'camera' && (
+                    <div className={styles.page}>
+                        <Group title="Kamera yang dipakai">
+                            <Choice
+                                label="Kamera yang dipakai"
+                                value={config.cameraMode || 'mock'}
+                                options={[
+                                    { value: 'edsdk', label: 'Canon langsung lewat USB', note: 'Paling cepat, disarankan untuk Canon EOS. Memakai Canon EDSDK.' },
+                                    { value: 'ptp', label: 'DSLR lewat digiCamControl', note: 'ISO, aperture, shutter, dan live view diatur dari sini. Aplikasi digiCamControl harus terbuka.' },
+                                    { value: 'dslr', label: 'DSLR lewat dslr-remote', note: 'Cara lama. Live view butuh Canon EOS Webcam Utility.' },
+                                    { value: 'mock', label: 'Webcam', note: 'Foto diambil dari gambar webcam atau capture card.' }
+                                ]}
+                                onChange={selectCameraMode}
+                            />
+                        </Group>
+
+                        {(config.cameraMode === 'edsdk' || config.cameraMode === 'ptp' || config.cameraMode === 'dslr') && (
+                            <Group title="Koneksi dan eksposur">
+                                <Row
+                                    title={cameraConnected ? 'Kamera tersambung' : 'Coba kamera'}
+                                    note={config.cameraMode === 'dslr' ? 'Memicu shutter sekali lewat dslr-remote.' : 'Sambungkan, lalu jepret sekali untuk memastikan fotonya masuk.'}
+                                >
+                                    {config.cameraMode !== 'dslr' && (
+                                        <Button onClick={connectCamera} disabled={cameraConnecting}>{cameraConnecting ? 'Menyambungkan...' : cameraConnected ? 'Sambungkan ulang' : 'Sambungkan'}</Button>
+                                    )}
+                                    <Button onClick={testCapture} disabled={config.cameraMode === 'ptp' && !cameraConnected}>Tes jepret</Button>
+                                </Row>
+                                {cameraStatus && <StatusText tone={cameraStatus.tone}>{cameraStatus.text}</StatusText>}
+
+                                {config.cameraMode === 'edsdk' && (
+                                    <>
+                                        <Row title="Eksposur" note="Template memasang ISO dan shutter setiap kali kamera tersambung. Dial kamera harus di mode M. Aperture tetap dari kamera.">
+                                            <Choice
+                                                label="Eksposur"
+                                                look="bar"
+                                                value={exposure}
+                                                options={[{ value: 'manual', label: 'Dari kamera' }, { value: 'indoor', label: 'Indoor' }, { value: 'outdoor', label: 'Outdoor' }]}
+                                                onChange={(name) => {
+                                                    updateConfig({ exposurePreset: name })
+                                                    if (name === 'manual') setExposureStatus({ tone: 'ok', text: 'Mengikuti pengaturan di kamera.' })
+                                                    else applyExposure(config.exposurePresets?.[name] ?? DEFAULT_EXPOSURE_PRESETS[name])
+                                                }}
                                             />
-                                        </div>
-                                        <div className={styles.frameInfo}>
-                                            <span className={styles.frameName}>
-                                                {(() => {
-                                                    // Same numbering as the customer FrameSelection carousel
-                                                    const shown = config.activeFrameIds.length > 0 ? frames.filter(f => config.activeFrameIds.includes(f.id)) : frames
-                                                    const n = shown.findIndex(f => f.id === frame.id)
-                                                    return n >= 0 ? `#${n + 1} · ` : ''
-                                                })()}
-                                                {frame.name}
-                                            </span>
-                                            <span className={styles.frameSlots}>{frame.slots.length} slots</span>
-                                        </div>
-                                        {config.activeFrameIds.includes(frame.id) && (
-                                            <span className={styles.activeBadge}>Active</span>
-                                        )}
-                                        <button
-                                            className={styles.deleteButton}
-                                            onClick={(e) => {
-                                                e.stopPropagation()
-                                                deleteFrame(frame.id)
-                                            }}
-                                        >
-                                            ×
-                                        </button>
-                                    </div>
-                                ))}
-
-                                {frames.length === 0 && (
-                                    <div className={styles.emptyState}>
-                                        <p>No frames yet</p>
-                                        <p>Upload a PNG overlay to get started</p>
-                                    </div>
+                                        </Row>
+                                        {exposure !== 'manual' && (() => {
+                                            const presets = config.exposurePresets ?? DEFAULT_EXPOSURE_PRESETS
+                                            const current = presets[exposure] ?? DEFAULT_EXPOSURE_PRESETS[exposure]
+                                            const change = (next: ExposurePreset) => {
+                                                updateConfig({ exposurePresets: { ...DEFAULT_EXPOSURE_PRESETS, ...presets, [exposure]: next } })
+                                                applyExposure(next)
+                                            }
+                                            const same = (values: string[]) => values.map(v => ({ value: v, label: v }))
+                                            return (
+                                                <Nested>
+                                                    <SelectRow title="ISO" value={current.iso} options={same(Object.keys(CANON_ISO))} onChange={(iso) => change({ ...current, iso })} />
+                                                    <SelectRow title="Shutter speed" value={current.shutter} options={same(Object.keys(CANON_SHUTTER))} onChange={(shutter) => change({ ...current, shutter })} />
+                                                </Nested>
+                                            )
+                                        })()}
+                                        {exposureStatus && <StatusText tone={exposureStatus.tone}>{exposureStatus.text}</StatusText>}
+                                        <Help title="Kamera Canon tidak tersambung?">
+                                            <ul>
+                                                <li>Pastikan kamera di mode PTP, bukan MTP atau Auto.</li>
+                                                <li>Tutup aplikasi kamera lain: EOS Utility, dslrBooth, digiCamControl.</li>
+                                                <li>Cabut kabel USB, lalu pasang lagi.</li>
+                                                <li>Yang didukung: Canon 1300D, 60D, 70D, 80D, 5D, 6D, dan seri R.</li>
+                                            </ul>
+                                        </Help>
+                                    </>
                                 )}
+
+                                {config.cameraMode === 'ptp' && cameraConnected && (
+                                    <>
+                                        <Nested>
+                                            {CAMERA_PROPS.map(({ prop, name }) => {
+                                                const p = cameraProps[prop]
+                                                return (
+                                                    <SelectRow
+                                                        key={prop}
+                                                        title={name}
+                                                        disabled={cameraSettingsLoading}
+                                                        value={p?.current || ''}
+                                                        options={(p?.available.length ? p.available : [p?.current || '']).map(v => ({ value: v, label: v || 'Memuat...' }))}
+                                                        onChange={async (v) => {
+                                                            setCameraProps(prev => ({ ...prev, [prop]: { available: prev[prop]?.available ?? [], current: v } }))
+                                                            await window.api.camera.setProperty(prop, v)
+                                                        }}
+                                                    />
+                                                )
+                                            })}
+                                        </Nested>
+                                        <Row title="Live view kamera" note="Gambar langsung dari sensor, untuk mengecek fokus dan cahaya.">
+                                            <Button onClick={loadCameraProps} disabled={cameraSettingsLoading}>Baca ulang setelan</Button>
+                                            <Button onClick={liveViewActive ? stopAdminLiveView : startAdminLiveView}>{liveViewActive ? 'Matikan live view' : 'Nyalakan live view'}</Button>
+                                        </Row>
+                                        {liveViewActive && liveViewUrl && (
+                                            <img
+                                                key={liveViewKey}
+                                                src={`${liveViewUrl}?t=${liveViewKey}`}
+                                                alt="Live view kamera"
+                                                className={styles.liveView}
+                                                onError={(e) => { e.currentTarget.style.visibility = 'hidden' }}
+                                                onLoad={(e) => { e.currentTarget.style.visibility = 'visible' }}
+                                            />
+                                        )}
+                                    </>
+                                )}
+                                {config.cameraMode === 'ptp' && !cameraConnected && (
+                                    <Help title="Persiapan digiCamControl (sekali saja)">
+                                        <ol>
+                                            <li>Sambungkan kamera lewat USB.</li>
+                                            <li>Buka CameraControl.exe dan pastikan kameranya muncul.</li>
+                                            <li>Di Settings, Webserver, centang "Use web server".</li>
+                                            <li>Tutup lalu buka lagi CameraControl.exe.</li>
+                                            <li>Tekan Sambungkan di atas.</li>
+                                        </ol>
+                                    </Help>
+                                )}
+                            </Group>
+                        )}
+
+                        <Group title="Live view di layar booth">
+                            <SelectRow
+                                title="Sumber gambar"
+                                note="Capture card atau webcam yang tampil di layar."
+                                value={config.selectedCameraId || ''}
+                                placeholder={isLoadingDevices ? 'Memuat daftar kamera...' : videoDevices.length > 0 ? 'Pilih kamera' : 'Tidak ada kamera ditemukan'}
+                                options={videoDevices.map((d, i) => ({ value: d.deviceId, label: d.label || `Kamera ${i + 1}` }))}
+                                onChange={(id) => updateConfig({ selectedCameraId: id })}
+                                action={<Button onClick={fetchVideoDevices} disabled={isLoadingDevices}>Muat ulang</Button>}
+                            />
+                            <Row title="Posisi kamera" note="Samakan dengan cara kamera dipasang di booth, supaya live view dan foto tegak." stacked>
+                                <Choice
+                                    label="Posisi kamera"
+                                    look="cards"
+                                    value={config.cameraRotation || 0}
+                                    options={([[0, 'Normal'], [90, 'Miring 90° ke kanan'], [270, 'Miring 90° ke kiri'], [180, 'Terbalik']] as const).map(([deg, label]) => ({ value: deg, label, art: <CameraTilt deg={deg} /> }))}
+                                    onChange={(deg) => updateConfig({ cameraRotation: deg })}
+                                />
+                            </Row>
+                            <RangeRow
+                                title="Perbesar live view"
+                                note="Membuang pinggiran hitam dari capture card. Hanya tampilan layar, hasil foto tidak berubah."
+                                min={1}
+                                max={2}
+                                step={0.01}
+                                value={config.cameraZoom || 1}
+                                format={percent}
+                                onChange={(v) => updateConfig({ cameraZoom: v })}
+                                action={<Button onClick={() => updateConfig({ cameraZoom: 1 })} disabled={(config.cameraZoom || 1) === 1}>Reset</Button>}
+                            />
+                            <Row title="Lebar gambar" note="Berlaku untuk live view, foto, dan live photo. Pelanggan bisa menggantinya di halaman awal dan saat foto.">
+                                <Choice
+                                    label="Lebar gambar"
+                                    look="bar"
+                                    value={isWideView(config.digitalZoom) ? 'wide' : 'default'}
+                                    options={[{ value: 'default', label: `Default (${percent(DEFAULT_VIEW_ZOOM)})` }, { value: 'wide', label: `Wide (${percent(WIDE_VIEW_ZOOM)})` }]}
+                                    onChange={(v) => updateConfig({ digitalZoom: v === 'wide' ? WIDE_VIEW_ZOOM : DEFAULT_VIEW_ZOOM })}
+                                />
+                            </Row>
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'printer' && (
+                    <div className={styles.page}>
+                        <Group title="Cetak">
+                            <ToggleRow
+                                title="Cetak otomatis"
+                                note="Strip langsung dicetak setelah sesi selesai diproses."
+                                checked={config.printerEnabled}
+                                onChange={(on) => updateConfig({ printerEnabled: on })}
+                            />
+                            <SelectRow
+                                title="Printer"
+                                note={availablePrinters.length === 0 ? 'Tidak ada printer terdeteksi di PC ini.' : undefined}
+                                disabled={!config.printerEnabled || availablePrinters.length === 0}
+                                value={config.printerName || ''}
+                                placeholder="Pilih printer"
+                                options={availablePrinters.map(p => ({ value: p.name, label: p.isDefault ? `${p.name} (default)` : p.name }))}
+                                onChange={(name) => updateConfig({ printerName: name })}
+                            />
+                            <Row
+                                title="Sisa kertas DNP"
+                                note={printerPaper
+                                    ? `Setara ±${printerPaper.remaining * 2} strip 2 inci. Dibaca dari printer pukul ${new Date(printerPaper.at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}.`
+                                    : 'Tidak terbaca. Printer DNP belum tercolok atau menyala, atau printernya bukan DNP.'}
+                            >
+                                {printerPaper && (
+                                    <>
+                                        {printerPaper.remaining < 50 && <StatusText tone="error">Segera ganti roll</StatusText>}
+                                        <strong className={styles.paper}>{printerPaper.remaining} lembar</strong>
+                                    </>
+                                )}
+                            </Row>
+                        </Group>
+
+                        <Group title="Printer bersama" note="Beberapa booth bisa memakai satu printer lewat WiFi atau LAN yang sama.">
+                            <Choice
+                                label="Printer bersama"
+                                value={printMode}
+                                options={[
+                                    { value: 'local', label: 'Cetak sendiri', note: 'Booth ini mencetak ke printer yang tercolok di PC ini.' },
+                                    { value: 'server', label: 'Terima dari booth lain', note: 'Printernya tercolok di PC ini, booth lain mengirim cetakan ke sini.' },
+                                    { value: 'client', label: 'Kirim ke booth lain', note: 'Booth ini mengirim cetakan ke PC yang punya printer.' }
+                                ]}
+                                onChange={(m) => updateConfig({ printServerEnabled: m === 'server', printClientEnabled: m === 'client' })}
+                            />
+                            {printMode === 'server' && (
+                                <>
+                                    <Row title="Alamat printer ini" note="Isi alamat ini di booth yang mengirim cetakan."><Address>{lanAddress}</Address></Row>
+                                    <Row title="Layar loket di HP staf" note="Link ini berisi kunci akses booth, jangan disebar."><Address>{`${lanAddress}/?k=${lanKey}#/loket`}</Address></Row>
+                                </>
+                            )}
+                            {printMode === 'client' && (
+                                <>
+                                    <TextRow
+                                        title="Alamat PC yang punya printer"
+                                        value={config.printServerUrl || ''}
+                                        placeholder="http://192.168.1.100:5050"
+                                        onChange={(v) => updateConfig({ printServerUrl: v })}
+                                        action={<Button onClick={testPrintServer}>Tes koneksi</Button>}
+                                    />
+                                    {printServerStatus && <StatusText tone={printServerStatus.tone}>{printServerStatus.text}</StatusText>}
+                                </>
+                            )}
+                        </Group>
+
+                        <Group
+                            title="Antrean cetak"
+                            action={
+                                <div className={styles.actions}>
+                                    <Button onClick={() => navigate('/loket')}>Buka layar loket</Button>
+                                    <Button onClick={fetchPrintData} disabled={isLoadingPrintData}>Muat ulang</Button>
+                                </div>
+                            }
+                        >
+                            <Table
+                                head={['Nomor', 'Booth', 'Status', 'Jumlah']}
+                                empty="Tidak ada yang sedang dicetak."
+                                rows={printQueue.map(job => ({
+                                    key: job.id,
+                                    cells: [job.id, job.sourceDevice || deviceName, job.status === 'PRINTING' ? 'Sedang dicetak' : 'Menunggu', `${job.copies} lembar`]
+                                }))}
+                            />
+                        </Group>
+
+                        <Group title="Riwayat cetak">
+                            <Table
+                                head={['Waktu', 'Booth', 'Status', 'Jumlah']}
+                                empty="Belum ada cetakan."
+                                rows={printHistory.slice(0, 50).map(job => ({
+                                    key: job.id,
+                                    cells: [
+                                        new Date(job.createdAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }),
+                                        job.sourceDevice || deviceName,
+                                        job.status === 'COMPLETED' ? 'Selesai' : <StatusText tone="error">Gagal</StatusText>,
+                                        `${job.copies} lembar`
+                                    ]
+                                }))}
+                            />
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'display' && (
+                    <div className={styles.page}>
+                        <Group title="Layar booth">
+                            <Choice
+                                label="Layar booth"
+                                look="cards"
+                                value={config.appOrientation || 'landscape'}
+                                options={[
+                                    { value: 'portrait', label: 'Portrait, tombol fisik', note: 'Layar tegak dengan tombol 1, 2, 3 di sisi kanan.', art: <OrientationArt mode="portrait" /> },
+                                    { value: 'landscape', label: 'Landscape, layar sentuh', note: 'Layar melebar, pelanggan mengetuk layar.', art: <OrientationArt mode="landscape" /> }
+                                ]}
+                                onChange={(v) => updateConfig({ appOrientation: v })}
+                            />
+                        </Group>
+
+                        <Group title="Halaman awal">
+                            <ToggleRow
+                                title="Live kamera"
+                                note="Pelanggan melihat dirinya di halaman awal. Latar di bawah ini dipakai kalau live kamera mati."
+                                checked={config.homeLiveCamEnabled !== false}
+                                onChange={(on) => updateConfig({ homeLiveCamEnabled: on })}
+                            />
+                            {([['landscape', config.customBgLandscape], ['portrait', config.customBgPortrait]] as const).map(([mode, path]) => (
+                                <Row key={mode} title={`Latar ${mode}`} note={path ? path.split(/[\\/]/).pop() : 'Bawaan Sebooth. Bisa diganti gambar atau video.'}>
+                                    <Button onClick={() => handleBgUpload(mode)} disabled={!isElectron}>Pilih file</Button>
+                                    {path && <Button kind="danger" onClick={() => handleBgClear(mode)}>Hapus</Button>}
+                                </Row>
+                            ))}
+                            {bgError && <StatusText tone="error">{bgError}</StatusText>}
+                            <ToggleRow
+                                title="Animasi latar"
+                                note="Bentuk abstrak yang bergerak pelan di belakang logo."
+                                checked={art.enabled}
+                                onChange={(on) => setArt({ enabled: on })}
+                            />
+                            {art.enabled && (
+                                <div className={styles.artEditor}>
+                                    <div className={styles.artPreview} style={{ aspectRatio: config.appOrientation === 'portrait' ? '9 / 16' : '16 / 9' }}>
+                                        <AmbientArt settings={art} />
+                                    </div>
+                                    <Nested>
+                                        <Row title="Bentuk">
+                                            <Choice
+                                                label="Bentuk animasi"
+                                                look="bar"
+                                                value={art.style}
+                                                options={[{ value: 'aurora', label: 'Aurora' }, { value: 'shapes', label: 'Geometri' }, { value: 'waves', label: 'Gelombang' }]}
+                                                onChange={(style) => setArt({ style })}
+                                            />
+                                        </Row>
+                                        <Row title="Warna">
+                                            <select
+                                                className={styles.palette}
+                                                aria-label="Paket warna"
+                                                value={AMBIENT_PALETTES.find(p => p.colors.join() === art.colors.join())?.name ?? ''}
+                                                onChange={(e) => {
+                                                    const next = AMBIENT_PALETTES.find(p => p.name === e.target.value)
+                                                    if (next) setArt({ colors: next.colors })
+                                                }}
+                                            >
+                                                <option value="" disabled>Warna sendiri</option>
+                                                {AMBIENT_PALETTES.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
+                                            </select>
+                                            {art.colors.map((c, i) => (
+                                                <input
+                                                    key={i}
+                                                    type="color"
+                                                    className={styles.swatch}
+                                                    aria-label={`Warna ${i + 1}`}
+                                                    value={c}
+                                                    onChange={(e) => {
+                                                        const next = [...art.colors] as [string, string, string]
+                                                        next[i] = e.target.value
+                                                        setArt({ colors: next })
+                                                    }}
+                                                />
+                                            ))}
+                                        </Row>
+                                        <RangeRow title="Kecepatan" min={0.25} max={2} step={0.05} value={art.speed} format={(v) => `${v.toFixed(2)}x`} onChange={(speed) => setArt({ speed })} />
+                                        <RangeRow title="Kepekatan" min={0.1} max={1} step={0.05} value={art.opacity} format={percent} onChange={(opacity) => setArt({ opacity })} />
+                                        <RangeRow title="Kepekatan di atas latar sendiri" min={0} max={1} step={0.05} value={art.liveOpacity} format={percent} onChange={(liveOpacity) => setArt({ liveOpacity })} />
+                                    </Nested>
+                                </div>
+                            )}
+                        </Group>
+
+                        <Group title="Tombol fisik" note="Hanya dipakai di booth portrait.">
+                            <ToggleRow
+                                title="Panduan tombol di tepi layar"
+                                note="Menunjukkan fungsi tombol 1, 2, 3 di setiap halaman. Tombol 3 selalu berarti lanjut."
+                                checked={config.buttonRailEnabled !== false}
+                                onChange={(on) => updateConfig({ buttonRailEnabled: on })}
+                            />
+                            {config.buttonRailEnabled !== false && (
+                                <div className={styles.artEditor}>
+                                    <div className={styles.railPreview}><RailArt positions={railPositions} /></div>
+                                    <Nested>
+                                        {[0, 1, 2].map((i) => (
+                                            <RangeRow
+                                                key={i}
+                                                title={`Posisi tombol ${i + 1}`}
+                                                note={i === 0 ? 'Geser sampai sejajar dengan tombol asli di samping layar.' : undefined}
+                                                min={5}
+                                                max={95}
+                                                value={railPositions[i]}
+                                                format={(v) => `${v}%`}
+                                                onChange={(v) => {
+                                                    const next = [...railPositions] as [number, number, number]
+                                                    next[i] = v
+                                                    updateConfig({ buttonRailPositions: next })
+                                                }}
+                                            />
+                                        ))}
+                                    </Nested>
+                                </div>
+                            )}
+                        </Group>
+
+                        <Group title="Maskot" note="Hanya dipakai di layar sentuh.">
+                            <ToggleRow
+                                title="Maskot asisten"
+                                note="Bisa diketuk untuk tips, dan menyapa kalau pelanggan diam sekitar 10 detik. Kalau mati, maskot hanya hiasan."
+                                checked={!!config.mascotAssistant}
+                                onChange={(on) => updateConfig({ mascotAssistant: on })}
+                            />
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'system' && (
+                    <div className={styles.page}>
+                        <Group title="Identitas booth">
+                            <TextRow title="Nama booth" note="Muncul di antrean cetak dan layar loket." value={config.deviceName ?? 'Booth A'} placeholder="Booth A" onChange={(v) => updateConfig({ deviceName: v })} />
+                            <TextRow title="Kode booth" note={`Awalan nomor loket di mode konser, misalnya ${boothCode}-024.`} maxLength={4} value={config.boothCode ?? 'B1'} placeholder="B1" onChange={(v) => updateConfig({ boothCode: v.toUpperCase() })} />
+                        </Group>
+                        <Group title="PC booth">
+                            <ToggleRow
+                                title="Buka otomatis saat PC menyala"
+                                note="Sebooth terbuka sendiri setelah Windows login. Hanya berlaku di aplikasi yang sudah di-install."
+                                checked={config.autoStart || false}
+                                onChange={(on) => updateConfig({ autoStart: on })}
+                            />
+                            {isElectron && (
+                                <Row title="Pantau dari HP" note="Lihat sesi dan cetak ulang dari HP di WiFi yang sama. Link ini berisi kunci akses booth, jangan disebar.">
+                                    <Address>{`${lanAddress}/monitor?k=${lanKey}`}</Address>
+                                </Row>
+                            )}
+                        </Group>
+                    </div>
+                )}
+
+                {page === 'frames' && (
+                    <div className={styles.frames}>
+                        <aside className={styles.frameList}>
+                            <div className={styles.panelHead}>
+                                <h2>{frames.length} frame</h2>
+                                <Button kind="main" onClick={handleFrameUpload} disabled={!isElectron}>Tambah</Button>
+                            </div>
+                            <div className={styles.frameItems}>
+                                {frames.map(frame => {
+                                    // Same numbering as the customer FrameSelection carousel
+                                    const number = shownFrames.indexOf(frame) + 1
+                                    return (
+                                        <button
+                                            key={frame.id}
+                                            type="button"
+                                            className={styles.frameItem}
+                                            aria-current={frame.id === selectedFrameId || undefined}
+                                            data-hidden={number === 0 || undefined}
+                                            onClick={() => setSelectedFrameId(frame.id)}
+                                        >
+                                            <span className={styles.thumb}><img src={overlaySrc(frame.overlayPath)} alt="" /></span>
+                                            <span className={styles.frameInfo}>
+                                                <strong>{frame.name}</strong>
+                                                <span>{number > 0 ? `Nomor ${number}` : 'Disembunyikan'}, {frame.slots.length} slot</span>
+                                            </span>
+                                        </button>
+                                    )
+                                })}
+                                {frames.length === 0 && <p className={styles.hint}>Belum ada frame. Tambahkan gambar PNG yang area fotonya transparan.</p>}
                             </div>
                         </aside>
 
-                        {/* Canvas Editor */}
                         <div className={styles.canvasEditor}>
                             {selectedFrame ? (
                                 <>
-                                    <div className={styles.editorHeader}>
-                                        <input
-                                            className={styles.frameNameInput}
-                                            value={selectedFrame.name}
-                                            onChange={(e) => updateFrame(selectedFrame.id, { name: e.target.value })}
-                                        />
-                                        <div className={styles.canvasSize}>
-                                            <label>Canvas:</label>
-                                            <input
-                                                type="number"
-                                                value={selectedFrame.canvasWidth}
-                                                onChange={(e) => updateFrame(selectedFrame.id, { canvasWidth: parseInt(e.target.value) })}
-                                            />
-                                            <span>×</span>
-                                            <input
-                                                type="number"
-                                                value={selectedFrame.canvasHeight}
-                                                onChange={(e) => updateFrame(selectedFrame.id, { canvasHeight: parseInt(e.target.value) })}
-                                            />
-                                        </div>
-                                        <button
-                                            className={styles.chromaKeyButton}
-                                            onClick={() => setIsChromaModalOpen(true)}
-                                            title="Atur transparansi slot foto dengan Chroma Key (green screen / warna lain)"
-                                        >
-                                            ✨ Chroma Key (Slot Bolong)
-                                        </button>
-                                        <button className={styles.addSlotButton} onClick={handleAddSlot}>
-                                            + Add Photo Slot
-                                        </button>
-                                        {selectedSlotId && selectedFrame.slots.some(s => s.id === selectedSlotId) && (
-                                            <button
-                                                className={styles.addSlotButton}
-                                                onClick={() => handleDuplicateSlot(selectedSlotId, true)}
-                                                title="Copy the selected slot (same photo)"
-                                                style={{ marginLeft: '10px' }}
-                                            >
-                                                Duplicate Slot
-                                            </button>
-                                        )}
-                                        <button
-                                            className={styles.primaryButton}
-                                            onClick={handleSetActive}
-                                            style={{ marginLeft: '10px' }}
-                                        >
-                                            Set as Active Frame
-                                        </button>
-                                        {selectedFrame.slots.length > 0 && (
-                                            <button className={styles.clearSlotsButton} onClick={handleClearAllSlots}>
-                                                Clear All
-                                            </button>
-                                        )}
-                                    </div>
-
-                                    {/* Zoom Controls */}
-                                    <div className={styles.zoomControls}>
-                                        <button onClick={handleZoomOut} title="Zoom Out">−</button>
-                                        <span className={styles.zoomLevel}>{Math.round(canvasZoom * 100)}%</span>
-                                        <button onClick={handleZoomIn} title="Zoom In">+</button>
-                                        <button onClick={handleZoomReset} title="Reset Zoom">↺</button>
-                                    </div>
-
                                     <div className={styles.canvasWrapper}>
                                         <div
                                             ref={canvasRef}
@@ -1131,2780 +1848,184 @@ function AdminDashboard(): JSX.Element {
                                             style={{
                                                 aspectRatio: `${selectedFrame.canvasWidth} / ${selectedFrame.canvasHeight}`,
                                                 cursor: draggedSlotId ? 'grabbing' : 'default',
-                                                transform: `scale(${canvasZoom})`,
-                                                transformOrigin: 'center center'
-                                            }}
+                                                '--ratio': selectedFrame.canvasWidth / selectedFrame.canvasHeight,
+                                                '--zoom': canvasZoom
+                                            } as React.CSSProperties}
                                             onMouseMove={handleCanvasMouseMove}
                                             onMouseUp={handleCanvasMouseUp}
                                             onMouseLeave={handleCanvasMouseUp}
                                         >
-                                            {/* Frame overlay preview */}
-                                            <img
-                                                src={selectedFrame.overlayPath.startsWith('http') || selectedFrame.overlayPath.startsWith('data:') ? selectedFrame.overlayPath : `file:///${selectedFrame.overlayPath.replace(/\\/g, '/')}`}
-                                                alt="Frame"
-                                                className={styles.frameOverlay}
-                                            />
+                                            <img src={overlaySrc(selectedFrame.overlayPath)} alt="" className={styles.frameOverlay} />
 
-                                            {/* Photo slots */}
                                             {selectedFrame.slots.map((slot, index) => (
                                                 <div
                                                     key={slot.id}
                                                     className={`${styles.slot} ${draggedSlotId === slot.id ? styles.dragging : ''} ${selectedSlotId === slot.id ? styles.selected : ''}`}
                                                     style={{
-                                                        left: `${(slot.x / selectedFrame.canvasWidth) * 100}%`,
-                                                        top: `${(slot.y / selectedFrame.canvasHeight) * 100}%`,
-                                                        width: `${(slot.width / selectedFrame.canvasWidth) * 100}%`,
-                                                        height: `${(slot.height / selectedFrame.canvasHeight) * 100}%`,
+                                                        ...slotBox(slot, selectedFrame),
                                                         transform: `rotate(${slot.rotation}deg)`,
                                                         cursor: dragMode === 'move' && draggedSlotId === slot.id ? 'grabbing' : 'grab'
                                                     }}
                                                     onMouseDown={(e) => handleSlotMouseDown(slot.id, e)}
                                                 >
                                                     <span className={styles.slotNumber}>{getSlotDisplayNumber(slot, index)}</span>
-
-                                                    {/* Rotation handle at top center */}
-                                                    <div
-                                                        className={styles.rotateHandle}
-                                                        onMouseDown={(e) => handleRotateMouseDown(slot.id, e)}
-                                                        title="Drag to rotate"
-                                                    />
-
-                                                    {/* Delete button */}
-                                                    <button
-                                                        className={styles.deleteSlotButton}
-                                                        onClick={(e) => {
-                                                            e.stopPropagation()
-                                                            deleteSlot(selectedFrame.id, slot.id)
-                                                        }}
-                                                        title="Delete this slot"
-                                                    >
-                                                        ×
-                                                    </button>
-
-                                                    {/* Resize handles at corners */}
-                                                    <div
-                                                        className={`${styles.resizeHandle} ${styles.handleNW}`}
-                                                        onMouseDown={(e) => handleResizeMouseDown(slot.id, 'nw', e)}
-                                                    />
-                                                    <div
-                                                        className={`${styles.resizeHandle} ${styles.handleNE}`}
-                                                        onMouseDown={(e) => handleResizeMouseDown(slot.id, 'ne', e)}
-                                                    />
-                                                    <div
-                                                        className={`${styles.resizeHandle} ${styles.handleSW}`}
-                                                        onMouseDown={(e) => handleResizeMouseDown(slot.id, 'sw', e)}
-                                                    />
-                                                    <div
-                                                        className={`${styles.resizeHandle} ${styles.handleSE}`}
-                                                        onMouseDown={(e) => handleResizeMouseDown(slot.id, 'se', e)}
-                                                    />
+                                                    <div className={styles.rotateHandle} onMouseDown={(e) => handleRotateMouseDown(slot.id, e)} title="Tarik untuk memutar" />
+                                                    {CORNERS.map(corner => (
+                                                        <div key={corner} className={`${styles.resizeHandle} ${styles[corner]}`} onMouseDown={(e) => handleResizeMouseDown(slot.id, corner, e)} />
+                                                    ))}
                                                 </div>
                                             ))}
 
-                                            {getQRSlots(selectedFrame).map((slot, index) => {
-                                                if (!slot.enabled) return null
-                                                const slotLabel = slot.id === 'legacy-qr' ? 'QR Code' : `QR ${index + 1}`
-                                                return (
-                                                    <div
-                                                        key={slot.id}
-                                                        className={`${styles.slot} ${styles.qrSlot} ${draggedSlotId === slot.id ? styles.dragging : ''} ${selectedSlotId === slot.id ? styles.selected : ''}`}
-                                                        style={{
-                                                            left: `${(slot.x / selectedFrame.canvasWidth) * 100}%`,
-                                                            top: `${(slot.y / selectedFrame.canvasHeight) * 100}%`,
-                                                            width: `${(slot.width / selectedFrame.canvasWidth) * 100}%`,
-                                                            height: `${(slot.height / selectedFrame.canvasHeight) * 100}%`,
-                                                            cursor: dragMode === 'move' && draggedSlotId === slot.id ? 'grabbing' : 'grab'
-                                                        }}
-                                                        onMouseDown={(e) => handleQRSlotMouseDown(slot.id, e)}
-                                                    >
-                                                        <span className={styles.slotNumber} style={{ fontSize: '14px', color: '#fe6b00' }}>{slotLabel}</span>
-                                                        
-                                                        {slot.id !== 'legacy-qr' && (
-                                                            <button
-                                                                className={styles.deleteSlotButton}
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation()
-                                                                    deleteQRSlot(selectedFrame.id, slot.id)
-                                                                    if (selectedSlotId === slot.id) setSelectedSlotId(null)
-                                                                }}
-                                                                title="Delete this QR slot"
-                                                            >
-                                                                ×
-                                                            </button>
-                                                        )}
-
-                                                        {/* Resize handles at corners */}
-                                                        <div
-                                                            className={`${styles.resizeHandle} ${styles.handleNW}`}
-                                                            onMouseDown={(e) => handleQRResizeMouseDown(slot.id, 'nw', e)}
-                                                        />
-                                                        <div
-                                                            className={`${styles.resizeHandle} ${styles.handleNE}`}
-                                                            onMouseDown={(e) => handleQRResizeMouseDown(slot.id, 'ne', e)}
-                                                        />
-                                                        <div
-                                                            className={`${styles.resizeHandle} ${styles.handleSW}`}
-                                                            onMouseDown={(e) => handleQRResizeMouseDown(slot.id, 'sw', e)}
-                                                        />
-                                                        <div
-                                                            className={`${styles.resizeHandle} ${styles.handleSE}`}
-                                                            onMouseDown={(e) => handleQRResizeMouseDown(slot.id, 'se', e)}
-                                                        />
-                                                    </div>
-                                                )
-                                            })}
+                                            {getQRSlots(selectedFrame).filter(slot => slot.enabled).map((slot, index) => (
+                                                <div
+                                                    key={slot.id}
+                                                    className={`${styles.slot} ${styles.qrSlot} ${draggedSlotId === slot.id ? styles.dragging : ''} ${selectedSlotId === slot.id ? styles.selected : ''}`}
+                                                    style={{
+                                                        ...slotBox(slot, selectedFrame),
+                                                        cursor: dragMode === 'move' && draggedSlotId === slot.id ? 'grabbing' : 'grab'
+                                                    }}
+                                                    onMouseDown={(e) => handleQRSlotMouseDown(slot.id, e)}
+                                                >
+                                                    <span className={styles.slotNumber}>QR {index + 1}</span>
+                                                    {CORNERS.map(corner => (
+                                                        <div key={corner} className={`${styles.resizeHandle} ${styles[corner]}`} onMouseDown={(e) => handleQRResizeMouseDown(slot.id, corner, e)} />
+                                                    ))}
+                                                </div>
+                                            ))}
                                         </div>
+                                    </div>
+                                    <div className={styles.zoom}>
+                                        <Button onClick={handleZoomOut} aria-label="Perkecil">−</Button>
+                                        <span>{percent(canvasZoom)}</span>
+                                        <Button onClick={handleZoomIn} aria-label="Perbesar">+</Button>
+                                        <Button onClick={handleZoomReset} disabled={canvasZoom === 1}>Pas layar</Button>
                                     </div>
                                 </>
                             ) : (
-                                <div className={styles.noFrameSelected}>
-                                    <p>Select a frame to edit or upload a new one</p>
-                                </div>
+                                <p className={styles.hint}>Pilih frame di daftar, atau tambahkan yang baru.</p>
                             )}
                         </div>
 
-                        {/* Slot Sidebar (Right Column) */}
                         {selectedFrame && (
-                            <aside className={styles.slotSidebar}>
-                                <div className={styles.sidebarHeader}>
-                                    <h3>Photo Slots</h3>
-                                    <span className={styles.slotCount}>{selectedFrame.slots.length} slots</span>
-                                </div>
-                                <div className={styles.slotListSidebar}>
-                                    {/* Chroma Key Settings Card */}
-                                    <div className={styles.chromaKeyCard}>
-                                        <div className={styles.chromaKeyCardHeader}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <span style={{ fontSize: '15px' }}>✨</span>
-                                                <h4 style={{ margin: 0, fontSize: '14px', color: 'white' }}>Chroma Key (Slot Bolong)</h4>
-                                            </div>
-                                            {selectedFrame.chromaKey?.enabled ? (
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                    <span style={{
-                                                        display: 'inline-block',
-                                                        width: '12px',
-                                                        height: '12px',
-                                                        borderRadius: '50%',
-                                                        backgroundColor: selectedFrame.chromaKey.color,
-                                                        border: '1px solid rgba(255,255,255,0.4)'
-                                                    }} />
-                                                    <span className={styles.activeBadge} style={{ background: 'var(--color-success)' }}>Aktif</span>
-                                                </div>
-                                            ) : (
-                                                <span style={{ fontSize: '11px', color: 'var(--color-text-tertiary)' }}>Nonaktif</span>
-                                            )}
-                                        </div>
-                                        <p style={{ fontSize: '12px', color: 'var(--color-text-tertiary)', margin: '8px 0 10px 0', lineHeight: 1.4 }}>
-                                            {selectedFrame.chromaKey?.enabled
-                                                ? `Warna ${selectedFrame.chromaKey.color} dilubangi transparan (Toleransi: ${selectedFrame.chromaKey.tolerance}%).`
-                                                : 'Lubangi warna background slot (green screen) agar foto dapat tampil di belakang frame.'}
-                                        </p>
-                                        <div style={{ display: 'flex', gap: '8px' }}>
-                                            <button
-                                                className={styles.addButton}
-                                                style={{ flex: 1, padding: '5px 8px', fontSize: '12px', textAlign: 'center' }}
-                                                onClick={() => setIsChromaModalOpen(true)}
-                                            >
-                                                {selectedFrame.chromaKey?.enabled ? 'Ubah Chroma Key' : '+ Atur Chroma Key'}
-                                            </button>
-                                            <button
-                                                className={styles.addButton}
-                                                style={{ padding: '5px 8px', fontSize: '12px' }}
-                                                onClick={() => exportFrameBundle(selectedFrame)}
-                                                title="Simpan frame jadi satu file untuk di-upload di sebooth.in, lalu dipasang ke booth dari sana"
-                                            >
-                                                Export ke web
-                                            </button>
-                                            {frameExportError && <span style={{ color: '#f87171', fontSize: '12px' }}>{frameExportError}</span>}
-                                            {selectedFrame.originalOverlayPath && (
-                                                <button
-                                                    className={styles.clearSlotsButton}
-                                                    style={{ padding: '5px 8px', fontSize: '12px' }}
-                                                    onClick={handleRevertChromaKey}
-                                                    title="Kembalikan ke gambar asli sebelum chroma key"
-                                                >
-                                                    Reset
-                                                </button>
-                                            )}
-                                        </div>
+                            <aside className={styles.slotPanel}>
+                                <section>
+                                    <label className={styles.field}>
+                                        Nama
+                                        <input value={selectedFrame.name} onChange={(e) => updateFrame(selectedFrame.id, { name: e.target.value })} />
+                                    </label>
+                                    <div className={styles.fieldGrid}>
+                                        <label className={styles.field}>
+                                            Lebar kanvas
+                                            <input type="number" value={selectedFrame.canvasWidth} onChange={(e) => updateFrame(selectedFrame.id, { canvasWidth: parseInt(e.target.value) })} />
+                                        </label>
+                                        <label className={styles.field}>
+                                            Tinggi kanvas
+                                            <input type="number" value={selectedFrame.canvasHeight} onChange={(e) => updateFrame(selectedFrame.id, { canvasHeight: parseInt(e.target.value) })} />
+                                        </label>
                                     </div>
+                                    <ToggleRow
+                                        title="Tampil ke pelanggan"
+                                        note={config.activeFrameIds.length === 0 ? 'Belum ada frame yang dipilih, jadi semuanya tampil.' : undefined}
+                                        checked={config.activeFrameIds.includes(selectedFrame.id)}
+                                        onChange={handleSetActive}
+                                    />
+                                </section>
 
-                                    {/* QR Code Box settings */}
-                                    <div className={styles.qrSlotSection}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                                            <h4 style={{ margin: 0, fontSize: '14px', color: 'white' }}>QR Code Slots</h4>
-                                            <button 
-                                                className={styles.addButton}
-                                                style={{ padding: '2px 8px', fontSize: '12px' }}
-                                                onClick={() => addQRSlot(selectedFrame.id)}
-                                            >
-                                                + Add QR Slot
-                                            </button>
-                                        </div>
-
-                                        {getQRSlots(selectedFrame).map((slot, index) => {
-                                            const slotLabel = slot.id === 'legacy-qr' ? 'QR Code (Legacy)' : `QR Slot ${index + 1}`
-                                            return (
-                                                <div
-                                                    key={slot.id}
-                                                    className={`${styles.slotItemSidebar} ${selectedSlotId === slot.id ? styles.expanded : ''}`}
-                                                    onClick={() => setSelectedSlotId(selectedSlotId === slot.id ? null : slot.id)}
-                                                    style={{ marginTop: '5px' }}
-                                                >
-                                                    <div className={styles.slotItemHeader}>
-                                                        <span className={styles.slotIcon}></span>
-                                                        <span className={styles.slotLabel} style={{ color: '#fe6b00' }}>{slotLabel}</span>
-                                                        <span className={styles.slotDimensions}>
-                                                            {Math.round(slot.width)}×{Math.round(slot.height)}
-                                                        </span>
-                                                    </div>
-                                                    {selectedSlotId === slot.id && (
-                                                        <div className={styles.slotDetails} onClick={(e) => e.stopPropagation()}>
-                                                            {slot.id === 'legacy-qr' && (
-                                                                <label className={styles.qrToggleLabel} style={{ marginBottom: '10px', marginTop: '5px' }}>
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        checked={slot.enabled}
-                                                                        onChange={(e) => {
-                                                                            updateFrame(selectedFrame.id, {
-                                                                                qrSlot: {
-                                                                                    ...selectedFrame.qrSlot!,
-                                                                                    enabled: e.target.checked
-                                                                                }
-                                                                            })
-                                                                        }}
-                                                                    />
-                                                                    <span>Enable QR Code</span>
-                                                                </label>
-                                                            )}
-                                                            <div className={styles.slotPropsGrid}>
-                                                                <label>
-                                                                    X
-                                                                    <input
-                                                                        type="number"
-                                                                        value={Math.round(slot.x)}
-                                                                        onChange={(e) => {
-                                                                            const val = parseInt(e.target.value) || 0
-                                                                            if (slot.id === 'legacy-qr') {
-                                                                                updateFrame(selectedFrame.id, { qrSlot: { ...selectedFrame.qrSlot!, x: val } })
-                                                                            } else {
-                                                                                updateQRSlot(selectedFrame.id, slot.id, { x: val })
-                                                                            }
-                                                                        }}
-                                                                    />
-                                                                </label>
-                                                                <label>
-                                                                    Y
-                                                                    <input
-                                                                        type="number"
-                                                                        value={Math.round(slot.y)}
-                                                                        onChange={(e) => {
-                                                                            const val = parseInt(e.target.value) || 0
-                                                                            if (slot.id === 'legacy-qr') {
-                                                                                updateFrame(selectedFrame.id, { qrSlot: { ...selectedFrame.qrSlot!, y: val } })
-                                                                            } else {
-                                                                                updateQRSlot(selectedFrame.id, slot.id, { y: val })
-                                                                            }
-                                                                        }}
-                                                                    />
-                                                                </label>
-                                                                <label>
-                                                                    Width
-                                                                    <input
-                                                                        type="number"
-                                                                        value={Math.round(slot.width)}
-                                                                        onChange={(e) => {
-                                                                            const val = parseInt(e.target.value) || 50
-                                                                            if (slot.id === 'legacy-qr') {
-                                                                                updateFrame(selectedFrame.id, { qrSlot: { ...selectedFrame.qrSlot!, width: val } })
-                                                                            } else {
-                                                                                updateQRSlot(selectedFrame.id, slot.id, { width: val })
-                                                                            }
-                                                                        }}
-                                                                    />
-                                                                </label>
-                                                                <label>
-                                                                    Height
-                                                                    <input
-                                                                        type="number"
-                                                                        value={Math.round(slot.height)}
-                                                                        onChange={(e) => {
-                                                                            const val = parseInt(e.target.value) || 50
-                                                                            if (slot.id === 'legacy-qr') {
-                                                                                updateFrame(selectedFrame.id, { qrSlot: { ...selectedFrame.qrSlot!, height: val } })
-                                                                            } else {
-                                                                                updateQRSlot(selectedFrame.id, slot.id, { height: val })
-                                                                            }
-                                                                        }}
-                                                                    />
-                                                                </label>
-                                                            </div>
-                                                            {slot.id !== 'legacy-qr' && (
-                                                                <button
-                                                                    className={styles.deleteSlotBtn}
-                                                                    onClick={() => {
-                                                                        deleteQRSlot(selectedFrame.id, slot.id)
-                                                                        setSelectedSlotId(null)
-                                                                    }}
-                                                                >
-                                                                    Delete QR Slot
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            )
-                                        })}
-                                        {getQRSlots(selectedFrame).length === 0 && (
-                                            <p style={{ fontSize: '12px', color: 'var(--color-text-tertiary)', margin: '10px 0 0 0', textAlign: 'center' }}>
-                                                No QR Code boxes on this frame layout.
-                                            </p>
-                                        )}
+                                <section>
+                                    <div className={styles.panelHead}>
+                                        <h2>Slot foto</h2>
+                                        <Button onClick={handleAddSlot}>Tambah</Button>
                                     </div>
-
                                     {selectedFrame.slots.map((slot, index) => (
-                                        <div
-                                            key={slot.id}
-                                            className={`${styles.slotItemSidebar} ${selectedSlotId === slot.id ? styles.expanded : ''}`}
-                                            onClick={() => setSelectedSlotId(selectedSlotId === slot.id ? null : slot.id)}
-                                        >
-                                            <div className={styles.slotItemHeader}>
-                                                <span className={styles.slotIcon}>{selectedSlotId === slot.id ? '' : ''}</span>
-                                                <span className={styles.slotLabel}>Slot {getSlotDisplayNumber(slot, index)}</span>
-                                                <span className={styles.slotDimensions}>{Math.round(slot.width)}×{Math.round(slot.height)}</span>
-                                            </div>
+                                        <div key={slot.id} className={styles.slotItem} data-open={selectedSlotId === slot.id || undefined}>
+                                            <button type="button" aria-expanded={selectedSlotId === slot.id} onClick={() => setSelectedSlotId(selectedSlotId === slot.id ? null : slot.id)}>
+                                                <span>Foto {getSlotDisplayNumber(slot, index)}{slot.duplicateOfSlotId ? ' (sama)' : ''}</span>
+                                                <span>{Math.round(slot.width)} × {Math.round(slot.height)}</span>
+                                            </button>
                                             {selectedSlotId === slot.id && (
                                                 <div className={styles.slotDetails}>
-                                                    <div className={styles.slotPropsGrid}>
-                                                        <label>
-                                                            X
-                                                            <input
-                                                                type="number"
-                                                                value={Math.round(slot.x)}
-                                                                onChange={(e) => updateSlot(selectedFrame.id, slot.id, { x: parseInt(e.target.value) || 0 })}
-                                                                onClick={(e) => e.stopPropagation()}
-                                                            />
+                                                    <BoxFields box={slot} min={[100, 75]} onChange={(patch) => updateSlot(selectedFrame.id, slot.id, patch)} />
+                                                    <div className={styles.fieldGrid}>
+                                                        <label className={styles.field}>
+                                                            Putar (derajat)
+                                                            <input type="number" value={Math.round(slot.rotation)} onChange={(e) => updateSlot(selectedFrame.id, slot.id, { rotation: parseInt(e.target.value) || 0 })} />
                                                         </label>
-                                                        <label>
-                                                            Y
-                                                            <input
-                                                                type="number"
-                                                                value={Math.round(slot.y)}
-                                                                onChange={(e) => updateSlot(selectedFrame.id, slot.id, { y: parseInt(e.target.value) || 0 })}
-                                                                onClick={(e) => e.stopPropagation()}
-                                                            />
-                                                        </label>
-                                                        <label>
-                                                            Width
-                                                            <input
-                                                                type="number"
-                                                                value={Math.round(slot.width)}
-                                                                onChange={(e) => updateSlot(selectedFrame.id, slot.id, { width: parseInt(e.target.value) || 100 })}
-                                                                onClick={(e) => e.stopPropagation()}
-                                                            />
-                                                        </label>
-                                                        <label>
-                                                            Height
-                                                            <input
-                                                                type="number"
-                                                                value={Math.round(slot.height)}
-                                                                onChange={(e) => updateSlot(selectedFrame.id, slot.id, { height: parseInt(e.target.value) || 75 })}
-                                                                onClick={(e) => e.stopPropagation()}
-                                                            />
-                                                        </label>
-                                                        <label className={styles.rotationLabel}>
-                                                            Rotation
-                                                            <input
-                                                                type="number"
-                                                                value={Math.round(slot.rotation)}
-                                                                onChange={(e) => updateSlot(selectedFrame.id, slot.id, { rotation: parseInt(e.target.value) || 0 })}
-                                                                onClick={(e) => e.stopPropagation()}
-                                                            />
-                                                            <span>°</span>
-                                                        </label>
-                                                        <label className={styles.duplicateLabel}>
-                                                            Duplicate Of
-                                                            <select
-                                                                value={slot.duplicateOfSlotId || ''}
-                                                                onChange={(e) => updateSlot(selectedFrame.id, slot.id, {
-                                                                    duplicateOfSlotId: e.target.value || undefined
-                                                                })}
-                                                                onClick={(e) => e.stopPropagation()}
-                                                            >
-                                                                <option value="">None (Take New Photo)</option>
-                                                                {selectedFrame.slots
-                                                                    .filter(s => s.id !== slot.id && !s.duplicateOfSlotId)
-                                                                    .map((s, i) => (
-                                                                        <option key={s.id} value={s.id}>
-                                                                            Slot {selectedFrame.slots.indexOf(s) + 1}
-                                                                        </option>
-                                                                    ))
-                                                                }
+                                                        <label className={styles.field}>
+                                                            Isi foto
+                                                            <select value={slot.duplicateOfSlotId || ''} onChange={(e) => updateSlot(selectedFrame.id, slot.id, { duplicateOfSlotId: e.target.value || undefined })}>
+                                                                <option value="">Foto baru</option>
+                                                                {selectedFrame.slots.filter(s => s.id !== slot.id && !s.duplicateOfSlotId).map(s => (
+                                                                    <option key={s.id} value={s.id}>Sama dengan foto {getSlotDisplayNumber(s, 0)}</option>
+                                                                ))}
                                                             </select>
                                                         </label>
                                                     </div>
-                                                    <div className={styles.duplicateSlotRow}>
-                                                        <button
-                                                            className={styles.duplicateSlotBtn}
-                                                            onClick={(e) => {
-                                                                e.stopPropagation()
-                                                                handleDuplicateSlot(slot.id, true)
-                                                            }}
-                                                        >
-                                                            Duplicate (same photo)
-                                                        </button>
-                                                        <button
-                                                            className={styles.duplicateSlotBtn}
-                                                            onClick={(e) => {
-                                                                e.stopPropagation()
-                                                                handleDuplicateSlot(slot.id, false)
-                                                            }}
-                                                        >
-                                                            Duplicate (new photo)
-                                                        </button>
-                                                    </div>
-                                                    <button
-                                                        className={styles.deleteSlotBtn}
-                                                        onClick={(e) => {
-                                                            e.stopPropagation()
-                                                            deleteSlot(selectedFrame.id, slot.id)
+                                                    <Button onClick={() => handleDuplicateSlot(slot.id, true)}>Duplikat, foto yang sama</Button>
+                                                    <Button onClick={() => handleDuplicateSlot(slot.id, false)}>Duplikat, foto baru</Button>
+                                                    <Button kind="danger" onClick={() => { deleteSlot(selectedFrame.id, slot.id); setSelectedSlotId(null) }}>Hapus slot</Button>
+                                                </div>
+                                            )}
+                                        </div>
+                                    ))}
+                                    {selectedFrame.slots.length === 0
+                                        ? <p className={styles.hint}>Belum ada slot. Tambahkan satu per foto, atau pakai deteksi otomatis di chroma key.</p>
+                                        : <Button kind="danger" onClick={handleClearAllSlots}>Hapus semua slot</Button>}
+                                </section>
+
+                                <section>
+                                    <div className={styles.panelHead}>
+                                        <h2>Slot QR</h2>
+                                        <Button onClick={() => addQRSlot(selectedFrame.id)}>Tambah</Button>
+                                    </div>
+                                    {getQRSlots(selectedFrame).map((slot, index) => (
+                                        <div key={slot.id} className={styles.slotItem} data-open={selectedSlotId === slot.id || undefined}>
+                                            <button type="button" aria-expanded={selectedSlotId === slot.id} onClick={() => setSelectedSlotId(selectedSlotId === slot.id ? null : slot.id)}>
+                                                <span>QR {index + 1}</span>
+                                                <span>{Math.round(slot.width)} × {Math.round(slot.height)}</span>
+                                            </button>
+                                            {selectedSlotId === slot.id && (
+                                                <div className={styles.slotDetails}>
+                                                    <BoxFields box={slot} min={[50, 50]} onChange={(patch) => patchQRSlot(slot.id, patch)} />
+                                                    <Button
+                                                        kind="danger"
+                                                        onClick={() => {
+                                                            // The old single-QR format has no row to delete: switching it off removes it
+                                                            if (slot.id === 'legacy-qr') patchQRSlot(slot.id, { enabled: false })
+                                                            else deleteQRSlot(selectedFrame.id, slot.id)
                                                             setSelectedSlotId(null)
                                                         }}
                                                     >
-                                                        Delete Slot
-                                                    </button>
+                                                        Hapus slot QR
+                                                    </Button>
                                                 </div>
                                             )}
                                         </div>
                                     ))}
-                                    {selectedFrame.slots.length === 0 && (
-                                        <div className={styles.emptySlots}>
-                                            <p>No slots yet</p>
-                                            <p>Click "+ Add Photo Slot" to add</p>
-                                        </div>
-                                    )}
-                                </div>
+                                </section>
+
+                                <section>
+                                    <div className={styles.panelHead}>
+                                        <h2>Chroma key</h2>
+                                        <Button onClick={() => setIsChromaModalOpen(true)}>{selectedFrame.chromaKey?.enabled ? 'Ubah' : 'Atur'}</Button>
+                                    </div>
+                                    <p className={styles.hint}>
+                                        {selectedFrame.chromaKey?.enabled
+                                            ? <>Warna <span className={styles.keyColor} style={{ background: selectedFrame.chromaKey.color }} /> {selectedFrame.chromaKey.color} dibuat transparan, toleransi {selectedFrame.chromaKey.tolerance}%.</>
+                                            : 'Buat area foto yang masih berwarna (misalnya hijau) jadi transparan.'}
+                                    </p>
+                                </section>
+
+                                <section>
+                                    <Button onClick={() => exportFrameBundle(selectedFrame)}>Ekspor untuk website</Button>
+                                    <p className={styles.hint}>Satu file untuk di-upload di sebooth.in, lalu dipasang ke booth lain dari sana.</p>
+                                    {frameExportError && <StatusText tone="error">{frameExportError}</StatusText>}
+                                    <Button kind="danger" onClick={handleDeleteFrame}>Hapus frame</Button>
+                                </section>
                             </aside>
                         )}
                     </div>
-                )
-                }
-
-                {
-                    activeTab === 'timers' && (
-                        <div className={styles.timersTab}>
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>Concert Mode</h3>
-                                <p>Alur cepat untuk event ramai: Frame (dipilih petugas sesuai nomor) → Foto + Retake dalam 1 jatah waktu → Preview + Mirror → Cetak. Tanpa halaman pembayaran, filter, dan sharing. Upload berjalan di background.</p>
-                                <div className={styles.timerToggle}>
-                                    <label className={styles.toggleSwitch}>
-                                        <input
-                                            type="checkbox"
-                                            checked={config.concertMode || false}
-                                            onChange={(e) => updateConfig({ concertMode: e.target.checked })}
-                                        />
-                                        <span className={styles.toggleSlider}></span>
-                                    </label>
-                                    <span className={styles.toggleLabel}>
-                                        {config.concertMode ? 'Concert Mode Aktif' : 'Concert Mode Nonaktif'}
-                                    </span>
-                                </div>
-                                {config.concertMode && (
-                                    <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginTop: '16px', color: 'white' }}>
-                                        <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontWeight: 700 }}>
-                                            Jatah waktu foto + retake (detik)
-                                            <input
-                                                type="number"
-                                                min={60}
-                                                max={900}
-                                                value={config.concertSessionSeconds ?? 240}
-                                                onChange={(e) => updateConfig({ concertSessionSeconds: Math.max(60, Number(e.target.value) || 240) })}
-                                                style={{ width: '160px', padding: '10px 14px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white' }}
-                                            />
-                                        </label>
-                                        <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontWeight: 700 }}>
-                                            Jumlah strip per sesi (kelipatan 2)
-                                            <input
-                                                type="number"
-                                                min={2}
-                                                step={2}
-                                                value={config.concertPrintQuantity ?? 2}
-                                                onChange={(e) => updateConfig({ concertPrintQuantity: Math.max(2, Number(e.target.value) || 2) })}
-                                                style={{ width: '160px', padding: '10px 14px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white' }}
-                                            />
-                                        </label>
-                                        <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontWeight: 700 }}>
-                                            Kode booth (label loket)
-                                            <input
-                                                type="text"
-                                                maxLength={4}
-                                                value={config.boothCode ?? 'B1'}
-                                                onChange={(e) => updateConfig({ boothCode: e.target.value.toUpperCase() })}
-                                                style={{ width: '160px', padding: '10px 14px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white' }}
-                                            />
-                                        </label>
-                                        <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontWeight: 700 }}>
-                                            Nomor sesi terakhir
-                                            <input
-                                                type="number"
-                                                min={0}
-                                                value={config.concertCounter ?? 0}
-                                                onChange={(e) => updateConfig({ concertCounter: Math.max(0, Number(e.target.value) || 0) })}
-                                                style={{ width: '160px', padding: '10px 14px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white' }}
-                                            />
-                                        </label>
-                                    </div>
-                                )}
-                                {config.concertMode && (!config.cloudPortalUrl || config.sharingMode !== 'cloud') && (
-                                    <p style={{ color: '#fbbf24', marginTop: '12px', fontWeight: 700 }}>
-                                        QR di strip butuh Sharing Mode "cloud" + Cloud Portal URL publik. Tanpa itu QR menunjuk ke IP lokal booth dan tidak bisa dibuka customer di luar venue.
-                                    </p>
-                                )}
-                                {config.concertMode && !config.printClientEnabled && (
-                                    <p style={{ color: '#fbbf24', marginTop: '8px', fontWeight: 700 }}>
-                                        Booth konser sebaiknya diset ke mode Print Client (tab Printers) agar cetakan dikirim ke printer loket.
-                                    </p>
-                                )}
-                            </div>
-
-                            {(() => {
-                                const art = { ...DEFAULT_AMBIENT_ART, ...config.landingArt }
-                                const setArt = (patch: Partial<typeof art>) => updateConfig({ landingArt: { ...art, ...patch } })
-                                const pill = (active: boolean): React.CSSProperties => ({
-                                    padding: '8px 16px',
-                                    borderRadius: '999px',
-                                    border: active ? '2px solid var(--brand-orange-soft)' : '1px solid rgba(255,255,255,0.18)',
-                                    background: active ? 'rgba(254,107,0,0.15)' : 'transparent',
-                                    color: 'white',
-                                    fontWeight: 700,
-                                    cursor: 'pointer'
-                                })
-                                const slider = (label: string, value: number, min: number, max: number, step: number, onChange: (v: number) => void, fmt: (v: number) => string) => (
-                                    <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', color: 'white', fontWeight: 700, minWidth: '200px', flex: 1 }}>
-                                        <span>{label}: <span style={{ color: 'var(--brand-orange-soft)' }}>{fmt(value)}</span></span>
-                                        <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} style={{ accentColor: 'var(--brand-orange-soft)', boxShadow: 'none', padding: 0 }} />
-                                    </label>
-                                )
-                                return (
-                                    <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                        <h3>Animasi Beranda</h3>
-                                        <p>Grafik abstrak 2D bergradasi di halaman awal. Saat live camera background aktif, animasi menjadi overlay transparan di atas kamera.</p>
-                                        <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap', marginTop: '12px' }}>
-                                            <div style={{ flex: '1 1 420px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                                <div className={styles.timerToggle}>
-                                                    <label className={styles.toggleSwitch}>
-                                                        <input type="checkbox" checked={art.enabled} onChange={(e) => setArt({ enabled: e.target.checked })} />
-                                                        <span className={styles.toggleSlider}></span>
-                                                    </label>
-                                                    <span className={styles.toggleLabel}>{art.enabled ? 'Animasi aktif' : 'Animasi mati'}</span>
-                                                </div>
-                                                <div className={styles.timerToggle}>
-                                                    <label className={styles.toggleSwitch}>
-                                                        <input type="checkbox" checked={config.homeLiveCamEnabled !== false} onChange={(e) => updateConfig({ homeLiveCamEnabled: e.target.checked })} />
-                                                        <span className={styles.toggleSlider}></span>
-                                                    </label>
-                                                    <span className={styles.toggleLabel}>{config.homeLiveCamEnabled !== false ? 'Live kamera di beranda: nyala' : 'Live kamera di beranda: mati'}</span>
-                                                </div>
-                                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                                                    {([['aurora', 'Aurora'], ['shapes', 'Geometri'], ['waves', 'Gelombang']] as const).map(([id, name]) => (
-                                                        <button key={id} type="button" style={pill(art.style === id)} onClick={() => setArt({ style: id })}>{name}</button>
-                                                    ))}
-                                                </div>
-                                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                                                    {AMBIENT_PALETTES.map((pal) => (
-                                                        <button key={pal.name} type="button" style={{ ...pill(pal.colors.join() === art.colors.join()), display: 'flex', alignItems: 'center', gap: '8px' }} onClick={() => setArt({ colors: pal.colors })}>
-                                                            <span style={{ width: '42px', height: '14px', borderRadius: '7px', background: `linear-gradient(90deg, ${pal.colors.join(', ')})` }} />
-                                                            {pal.name}
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                                <div style={{ display: 'flex', gap: '12px', alignItems: 'center', color: 'white', fontWeight: 700 }}>
-                                                    <span>Warna kustom</span>
-                                                    {art.colors.map((c, i) => (
-                                                        <input
-                                                            key={i}
-                                                            type="color"
-                                                            value={c}
-                                                            onChange={(e) => {
-                                                                const next = [...art.colors] as [string, string, string]
-                                                                next[i] = e.target.value
-                                                                setArt({ colors: next })
-                                                            }}
-                                                            style={{ width: '44px', height: '32px', padding: 0, border: 'none', background: 'none', boxShadow: 'none', cursor: 'pointer' }}
-                                                        />
-                                                    ))}
-                                                </div>
-                                                <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
-                                                    {slider('Kecepatan', art.speed, 0.25, 2, 0.05, (v) => setArt({ speed: v }), (v) => `${v.toFixed(2)}x`)}
-                                                    {slider('Opasitas', art.opacity, 0.1, 1, 0.05, (v) => setArt({ opacity: v }), (v) => `${Math.round(v * 100)}%`)}
-                                                    {slider('Opasitas di atas kamera', art.liveOpacity, 0, 1, 0.05, (v) => setArt({ liveOpacity: v }), (v) => `${Math.round(v * 100)}%`)}
-                                                </div>
-                                            </div>
-                                            <div style={{ flex: '0 1 360px', aspectRatio: config.appOrientation === 'portrait' ? '9 / 16' : '16 / 9', maxHeight: '420px', borderRadius: '14px', overflow: 'hidden', background: 'var(--brand-royal)', position: 'relative' }}>
-                                                <AmbientArt settings={{ ...art, enabled: true }} />
-                                                <span style={{ position: 'absolute', left: 12, bottom: 10, fontSize: '12px', fontWeight: 700, color: 'rgba(255,255,255,0.8)' }}>Preview</span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )
-                            })()}
-
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>App Layout Orientation</h3>
-                                <p>Set the display layout mode for the photobooth app screen</p>
-                                <div style={{ display: 'flex', gap: '24px', marginTop: '16px' }}>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontWeight: 700, color: 'white' }}>
-                                        <input
-                                            type="radio"
-                                            name="appOrientation"
-                                            value="landscape"
-                                            checked={config.appOrientation === 'landscape' || !config.appOrientation}
-                                            onChange={() => updateConfig({ appOrientation: 'landscape' })}
-                                            style={{ width: '20px', height: '20px', accentColor: 'var(--clay-blue)' }}
-                                        />
-                                        <span>Landscape (Horizontal)</span>
-                                    </label>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontWeight: 700, color: 'white' }}>
-                                        <input
-                                            type="radio"
-                                            name="appOrientation"
-                                            value="portrait"
-                                            checked={config.appOrientation === 'portrait'}
-                                            onChange={() => updateConfig({ appOrientation: 'portrait' })}
-                                            style={{ width: '20px', height: '20px', accentColor: 'var(--clay-blue)' }}
-                                        />
-                                        <span>Portrait (Vertical)</span>
-                                    </label>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>Orientasi & Rotasi Kamera (Camera Tilt)</h3>
-                                <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.7)' }}>
-                                    Aktifkan jika kamera fisik dipasang miring 90° (Portrait Tilt) agar tampilan live preview dan hasil foto tidak terpotong (*side crop*) pada Mode Vertikal.
-                                </p>
-                                <div style={{ display: 'flex', gap: '16px', alignItems: 'center', marginTop: '16px', flexWrap: 'wrap' }}>
-                                    <button
-                                        type="button"
-                                        onClick={() => updateConfig({ cameraRotation: (config.cameraRotation === 90 ? 0 : 90) })}
-                                        style={{
-                                            padding: '10px 20px',
-                                            borderRadius: '8px',
-                                            border: 'none',
-                                            background: (config.cameraRotation === 90 || config.cameraRotation === 270) ? '#10b981' : '#4b5563',
-                                            color: 'white',
-                                            fontWeight: 'bold',
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '8px',
-                                            boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
-                                        }}
-                                    >
-                                        {(config.cameraRotation === 90 || config.cameraRotation === 270) ? 'Kamera Dimiringkan (ON - 90°)' : 'Kamera Normal (OFF - 0°)'}
-                                    </button>
-
-                                    <div style={{ display: 'flex', gap: '16px', alignItems: 'center', background: 'rgba(0,0,0,0.2)', padding: '8px 16px', borderRadius: '8px' }}>
-                                        <span style={{ fontSize: '13px', color: 'rgba(255,255,255,0.8)', fontWeight: 600 }}>Sudut Rotasi:</span>
-                                        {[
-                                            { label: '0° (Normal)', val: 0 },
-                                            { label: '90° (Miring CW)', val: 90 },
-                                            { label: '180° (Terbalik)', val: 180 },
-                                            { label: '270° (Miring CCW)', val: 270 }
-                                        ].map(opt => (
-                                            <label key={opt.val} style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '13px', color: 'white', fontWeight: 500 }}>
-                                                <input
-                                                    type="radio"
-                                                    name="cameraRotation"
-                                                    value={opt.val}
-                                                    checked={(config.cameraRotation || 0) === opt.val}
-                                                    onChange={() => updateConfig({ cameraRotation: opt.val as 0 | 90 | 180 | 270 })}
-                                                    style={{ accentColor: 'var(--clay-blue)', width: '16px', height: '16px' }}
-                                                />
-                                                {opt.label}
-                                            </label>
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>Custom Home Background</h3>
-                                <p>Upload custom images or videos for the Home screen background. A landscape background will be used in Horizontal layout, and a portrait background will be used in Vertical layout. Toggling the Live Cam background on the Home screen will override these settings.</p>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginTop: '20px' }}>
-                                    
-                                    {/* Landscape Custom Background */}
-                                    <div className={styles.bgSettingRow}>
-                                        <div className={styles.bgSettingInfo}>
-                                            <h4 className={styles.bgSettingTitle}>Landscape Background (Horizontal Mode)</h4>
-                                            <span className={styles.bgSettingPath}>
-                                                {config.customBgLandscape 
-                                                    ? `Selected: ${config.customBgLandscape.split('/').pop() || config.customBgLandscape.split('\\').pop()} (${config.customBgLandscapeType})`
-                                                    : 'Default background (Cream color)'
-                                                }
-                                            </span>
-                                        </div>
-                                        <div className={styles.bgSettingActions}>
-                                            <button 
-                                                className={`${styles.bgSettingBtn} ${styles.bgSettingBtnPrimary}`}
-                                                onClick={() => handleBgUpload('landscape')}
-                                            >
-                                                Upload File
-                                            </button>
-                                            {config.customBgLandscape && (
-                                                <button 
-                                                    className={`${styles.bgSettingBtn} ${styles.bgSettingBtnDanger}`}
-                                                    onClick={() => handleBgClear('landscape')}
-                                                >
-                                                    Clear
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {/* Portrait Custom Background */}
-                                    <div className={styles.bgSettingRow}>
-                                        <div className={styles.bgSettingInfo}>
-                                            <h4 className={styles.bgSettingTitle}>Portrait Background (Vertical Mode)</h4>
-                                            <span className={styles.bgSettingPath}>
-                                                {config.customBgPortrait 
-                                                    ? `Selected: ${config.customBgPortrait.split('/').pop() || config.customBgPortrait.split('\\').pop()} (${config.customBgPortraitType})`
-                                                    : 'Default background (Cream color)'
-                                                }
-                                            </span>
-                                        </div>
-                                        <div className={styles.bgSettingActions}>
-                                            <button 
-                                                className={`${styles.bgSettingBtn} ${styles.bgSettingBtnPrimary}`}
-                                                onClick={() => handleBgUpload('portrait')}
-                                            >
-                                                Upload File
-                                            </button>
-                                            {config.customBgPortrait && (
-                                                <button 
-                                                    className={`${styles.bgSettingBtn} ${styles.bgSettingBtnDanger}`}
-                                                    onClick={() => handleBgClear('portrait')}
-                                                >
-                                                    Clear
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>Auto Mirror Output</h3>
-                                <p>Set default mirror mode (flop horizontally) for all photo and video outputs</p>
-                                <div className={styles.timerToggle}>
-                                    <label className={styles.toggleSwitch}>
-                                        <input
-                                            type="checkbox"
-                                            checked={config.mirrorOutput || false}
-                                            onChange={(e) => updateConfig({ mirrorOutput: e.target.checked })}
-                                        />
-                                        <span className={styles.toggleSlider}></span>
-                                    </label>
-                                    <span className={styles.toggleLabel}>
-                                        {config.mirrorOutput ? 'Mirror Output Enabled' : 'Mirror Output Disabled'}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>Buka otomatis saat PC menyala</h3>
-                                <p>Kalau aktif, Sebooth terbuka sendiri di layar kiosk setiap kali Windows selesai login. Hanya berlaku di aplikasi yang sudah di-install, bukan mode dev.</p>
-                                <div className={styles.timerToggle}>
-                                    <label className={styles.toggleSwitch}>
-                                        <input
-                                            type="checkbox"
-                                            checked={config.autoStart || false}
-                                            onChange={(e) => updateConfig({ autoStart: e.target.checked })}
-                                        />
-                                        <span className={styles.toggleSlider}></span>
-                                    </label>
-                                    <span className={styles.toggleLabel}>
-                                        {config.autoStart ? 'Buka otomatis: aktif' : 'Buka otomatis: mati'}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>⏩ Skip View Requirement (Output Page)</h3>
-                                <p>Aktifkan agar pengunjung tidak perlu membuka/melihat hasil foto satu per satu (Strip, GIF, Live Photo) sebelum dapat mengklik tombol Lanjutkan.</p>
-                                <div className={styles.timerToggle}>
-                                    <label className={styles.toggleSwitch}>
-                                        <input
-                                            type="checkbox"
-                                            checked={config.skipViewRequirement || false}
-                                            onChange={(e) => updateConfig({ skipViewRequirement: e.target.checked })}
-                                        />
-                                        <span className={styles.toggleSlider}></span>
-                                    </label>
-                                    <span className={styles.toggleLabel}>
-                                        {config.skipViewRequirement ? 'Skip Requirement (Langsung Bisa Lanjut)' : 'Mewajibkan Lihat 1 per 1 Hasil'}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>⏩ Lewati Halaman Tutorial (Skip Tutorial)</h3>
-                                <p>Aktifkan agar saat pengunjung menekan tombol mulai di beranda, sesi langsung masuk ke pemilihan frame tanpa menampilkan panduan tutorial.</p>
-                                <div className={styles.timerToggle}>
-                                    <label className={styles.toggleSwitch}>
-                                        <input
-                                            type="checkbox"
-                                            checked={config.skipTutorial || false}
-                                            onChange={(e) => updateConfig({ skipTutorial: e.target.checked })}
-                                        />
-                                        <span className={styles.toggleSlider}></span>
-                                    </label>
-                                    <span className={styles.toggleLabel}>
-                                        {config.skipTutorial ? 'Tutorial Dilewati (Langsung ke Pilihan Frame)' : 'Tutorial Ditampilkan (Standar)'}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard}>
-                                <h3>Enable Countdown Timer</h3>
-                                <p>Toggle the countdown timer during photo capture sessions</p>
-                                <div className={styles.timerToggle}>
-                                    <label className={styles.toggleSwitch}>
-                                        <input
-                                            type="checkbox"
-                                            checked={config.timerEnabled}
-                                            onChange={(e) => updateConfig({ timerEnabled: e.target.checked })}
-                                        />
-                                        <span className={styles.toggleSlider}></span>
-                                    </label>
-                                    <span className={styles.toggleLabel}>
-                                        {config.timerEnabled ? 'Timer Enabled' : 'Timer Disabled (Instant Capture)'}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard}>
-                                <h3>Countdown Duration</h3>
-                                <p>Time before photo capture (seconds)</p>
-                                <div className={styles.timerInput}>
-                                    <input
-                                        type="range"
-                                        min="3"
-                                        max="10"
-                                        value={config.countdownDuration}
-                                        onChange={(e) => updateConfig({ countdownDuration: parseInt(e.target.value) })}
-                                        disabled={!config.timerEnabled}
-                                    />
-                                    <span className={styles.timerValue}>{config.countdownDuration}s</span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard}>
-                                <h3>Preview Duration</h3>
-                                <p>Time to show captured photo (seconds)</p>
-                                <div className={styles.timerInput}>
-                                    <input
-                                        type="range"
-                                        min="1"
-                                        max="5"
-                                        value={config.previewDuration}
-                                        onChange={(e) => updateConfig({ previewDuration: parseInt(e.target.value) })}
-                                    />
-                                    <span className={styles.timerValue}>{config.previewDuration}s</span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard}>
-                                <h3>Session Timeout</h3>
-                                <p>Auto-reset session after inactivity (seconds)</p>
-                                <div className={styles.timerInput}>
-                                    <input
-                                        type="range"
-                                        min="30"
-                                        max="300"
-                                        step="30"
-                                        value={config.sessionTimeout}
-                                        onChange={(e) => updateConfig({ sessionTimeout: parseInt(e.target.value) })}
-                                    />
-                                    <span className={styles.timerValue}>{config.sessionTimeout}s</span>
-                                </div>
-                            </div>
-
-                            {/* Per-Session Timer Section */}
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>Per-Page Session Timers</h3>
-                                <p>Enable countdown timers displayed at the top of each page</p>
-                                <div className={styles.timerToggle}>
-                                    <label className={styles.toggleSwitch}>
-                                        <input
-                                            type="checkbox"
-                                            checked={config.sessionTimerEnabled}
-                                            onChange={(e) => updateConfig({ sessionTimerEnabled: e.target.checked })}
-                                        />
-                                        <span className={styles.toggleSlider}></span>
-                                    </label>
-                                    <span className={styles.toggleLabel}>
-                                        {config.sessionTimerEnabled ? 'Session Timers Enabled' : 'Session Timers Disabled'}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard}>
-                                <h3>Frame Selection Timeout</h3>
-                                <p>Time limit for selecting a frame (seconds)</p>
-                                <div className={styles.timerInput}>
-                                    <input
-                                        type="range"
-                                        min="30"
-                                        max="180"
-                                        step="15"
-                                        value={config.frameSelectionTimeout}
-                                        onChange={(e) => updateConfig({ frameSelectionTimeout: parseInt(e.target.value) })}
-                                        disabled={!config.sessionTimerEnabled}
-                                    />
-                                    <span className={styles.timerValue}>{config.frameSelectionTimeout}s</span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard}>
-                                <h3>Capture Session Timeout</h3>
-                                <p>Time limit for photo capture (seconds)</p>
-                                <div className={styles.timerInput}>
-                                    <input
-                                        type="range"
-                                        min="60"
-                                        max="300"
-                                        step="30"
-                                        value={config.captureTimeout}
-                                        onChange={(e) => updateConfig({ captureTimeout: parseInt(e.target.value) })}
-                                        disabled={!config.sessionTimerEnabled}
-                                    />
-                                    <span className={styles.timerValue}>{config.captureTimeout}s</span>
-                                </div>
-                            </div>
-
-                            <div className={styles.timerCard}>
-                                <h3>Post Processing Timeout</h3>
-                                <p>Time limit for editing and sharing (seconds)</p>
-                                <div className={styles.timerInput}>
-                                    <input
-                                        type="range"
-                                        min="30"
-                                        max="180"
-                                        step="15"
-                                        value={config.postProcessingTimeout}
-                                        onChange={(e) => updateConfig({ postProcessingTimeout: parseInt(e.target.value) })}
-                                        disabled={!config.sessionTimerEnabled}
-                                    />
-                                    <span className={styles.timerValue}>{config.postProcessingTimeout}s</span>
-                                </div>
-                            </div>
-                        </div>
-                    )
-                }
-
-                {
-                    activeTab === 'filters' && (
-                        <div className={styles.filtersTab}>
-                            <div className={styles.filterHeader}>
-                                <h3>LUT Filters</h3>
-                                <button className={styles.addButton} onClick={handleFilterUpload}>
-                                    + Upload .CUBE
-                                </button>
-                            </div>
-
-                            <div className={styles.filterGrid}>
-                                {filters.map(filter => (
-                                    <div key={filter.id} className={styles.filterCard}>
-                                        <div className={styles.filterPreview}>
-                                            {filter.previewPath ? (
-                                                <img src={`file://${filter.previewPath}`} alt={filter.name} />
-                                            ) : (
-                                                <div className={styles.filterPlaceholder}></div>
-                                            )}
-                                        </div>
-                                        <span className={styles.filterName}>{filter.name}</span>
-                                        <button
-                                            className={styles.deleteButton}
-                                            onClick={() => removeFilter(filter.id)}
-                                        >
-                                            ×
-                                        </button>
-                                    </div>
-                                ))}
-
-                                {filters.length === 0 && (
-                                    <div className={styles.emptyState}>
-                                        <p>No filters uploaded</p>
-                                        <p>Upload .CUBE files for color grading</p>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    )
-                }
-
-                {/* Payment Tab */}
-                {activeTab === 'payment' && (
-                    <div className={styles.timersTab}>
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Payment Gateway</h3>
-                            <p>Enable QRIS payment before photo capture</p>
-                            <div className={styles.timerToggle}>
-                                <label className={styles.toggleSwitch}>
-                                    <input
-                                        type="checkbox"
-                                        checked={config.paymentEnabled}
-                                        onChange={(e) => updateConfig({ paymentEnabled: e.target.checked })}
-                                    />
-                                    <span className={styles.toggleSlider}></span>
-                                </label>
-                                <span className={styles.toggleLabel}>
-                                    {config.paymentEnabled ? 'Payment Required' : 'Payment Disabled (Free)'}
-                                </span>
-                            </div>
-                        </div>
-
-                        <div className={styles.timerCard}>
-                            <h3>Session Price</h3>
-                            <p>Base price for 1 session (includes 1 4R print)</p>
-                            <div className={styles.timerInput}>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    step="1000"
-                                    value={config.sessionPrice}
-                                    onChange={(e) => updateConfig({ sessionPrice: parseInt(e.target.value) || 0 })}
-                                    disabled={!config.paymentEnabled}
-                                    style={{ width: '120px', padding: '8px', fontSize: '16px', borderRadius: '8px', border: '1px solid var(--color-border)' }}
-                                />
-                                <span className={styles.timerValue}>Rp {config.sessionPrice.toLocaleString('id-ID')}</span>
-                            </div>
-                        </div>
-
-                        <div className={styles.timerCard}>
-                            <h3>Additional Print Price</h3>
-                            <p>Price per 2 additional prints</p>
-                            <div className={styles.timerInput}>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    step="1000"
-                                    value={config.additionalPrintPrice}
-                                    onChange={(e) => updateConfig({ additionalPrintPrice: parseInt(e.target.value) || 0 })}
-                                    disabled={!config.paymentEnabled}
-                                    style={{ width: '120px', padding: '8px', fontSize: '16px', borderRadius: '8px', border: '1px solid var(--color-border)' }}
-                                />
-                                <span className={styles.timerValue}>Rp {config.additionalPrintPrice.toLocaleString('id-ID')}</span>
-                            </div>
-                        </div>
-
-                        <div className={styles.timerCard}>
-                            <h3>Flipbook</h3>
-                            <p>Paket burst DSLR. 1 lembar 4R = 4 halaman (halaman 1 = cover). Potong tumpukan strip sekali di tengah, taruh bagian bawah di belakang.</p>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                                <input
-                                    type="checkbox"
-                                    checked={config.flipbookEnabled || false}
-                                    onChange={(e) => updateConfig({ flipbookEnabled: e.target.checked })}
-                                />
-                                {config.flipbookEnabled ? 'Paket Flipbook aktif' : 'Paket Flipbook nonaktif'}
-                            </label>
-                            {config.flipbookEnabled && (
-                                <div style={{ display: 'grid', gap: '10px' }}>
-                                    <div className={styles.timerInput}>
-                                        <input
-                                            type="number"
-                                            min="0"
-                                            step="1000"
-                                            value={config.flipbookPrice ?? 50000}
-                                            onChange={(e) => updateConfig({ flipbookPrice: parseInt(e.target.value) || 0 })}
-                                            style={{ width: '120px', padding: '8px', fontSize: '16px', borderRadius: '8px', border: '1px solid var(--color-border)' }}
-                                        />
-                                        <span className={styles.timerValue}>Rp {(config.flipbookPrice ?? 50000).toLocaleString('id-ID')}</span>
-                                    </div>
-                                    <div className={styles.timerInput}>
-                                        <input
-                                            type="range"
-                                            min="1"
-                                            max="15"
-                                            value={config.flipbookSheets ?? 6}
-                                            onChange={(e) => updateConfig({ flipbookSheets: Number(e.target.value) })}
-                                        />
-                                        <span className={styles.timerValue}>{config.flipbookSheets ?? 6} lembar = {(config.flipbookSheets ?? 6) * 4} halaman</span>
-                                    </div>
-                                    <div className={styles.timerInput}>
-                                        <input
-                                            type="range"
-                                            min="2"
-                                            max="15"
-                                            value={config.flipbookDurationSec ?? 4}
-                                            onChange={(e) => updateConfig({ flipbookDurationSec: Number(e.target.value) })}
-                                        />
-                                        <span className={styles.timerValue}>Burst {config.flipbookDurationSec ?? 4} dtk</span>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        <div className={styles.timerCard}>
-                            <h3>Payment Timeout</h3>
-                            <p>Time limit for payment (seconds)</p>
-                            <div className={styles.timerInput}>
-                                <input
-                                    type="range"
-                                    min="60"
-                                    max="600"
-                                    step="30"
-                                    value={config.paymentTimeout}
-                                    onChange={(e) => updateConfig({ paymentTimeout: parseInt(e.target.value) })}
-                                    disabled={!config.paymentEnabled}
-                                />
-                                <span className={styles.timerValue}>{config.paymentTimeout}s</span>
-                            </div>
-                        </div>
-
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Payment Gateway Provider</h3>
-                            <p>Pilih penyedia layanan payment gateway yang digunakan{GUARD_ENABLED ? '. Kuncinya diatur di server (Vercel).' : ''}</p>
-                            <select
-                                value={config.paymentGateway || 'midtrans'}
-                                onChange={(e) => updateConfig({ paymentGateway: e.target.value as 'midtrans' | 'doku' })}
-                                disabled={!config.paymentEnabled}
-                                style={{ width: '100%', padding: '10px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white', marginTop: '12px' }}
-                            >
-                                <option value="midtrans">Midtrans (QRIS)</option>
-                                <option value="doku">DOKU Checkout (QRIS)</option>
-                            </select>
-                        </div>
-
-                        {!GUARD_ENABLED && (!config.paymentGateway || config.paymentGateway === 'midtrans') && (
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>Midtrans API Keys</h3>
-                                <p>Enter your Midtrans Sandbox/Production keys</p>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '12px' }}>
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', color: 'var(--color-text-secondary)' }}>Client Key</label>
-                                        <input
-                                            type="text"
-                                            value={config.midtransClientKey}
-                                            onChange={(e) => updateConfig({ midtransClientKey: e.target.value })}
-                                            placeholder="SB-Mid-client-xxx"
-                                            disabled={!config.paymentEnabled}
-                                            style={{ width: '100%', padding: '10px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white' }}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', color: 'var(--color-text-secondary)' }}>Server Key</label>
-                                        <input
-                                            type="password"
-                                            value={config.midtransServerKey}
-                                            onChange={(e) => updateConfig({ midtransServerKey: e.target.value })}
-                                            placeholder="SB-Mid-server-xxx"
-                                            disabled={!config.paymentEnabled}
-                                            style={{ width: '100%', padding: '10px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white' }}
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {!GUARD_ENABLED && config.paymentGateway === 'doku' && (
-                            <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                                <h3>DOKU API Credentials</h3>
-                                <p>Enter your DOKU Sandbox/Production credentials</p>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '12px' }}>
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', color: 'var(--color-text-secondary)' }}>Client ID</label>
-                                        <input
-                                            type="text"
-                                            value={config.dokuClientId}
-                                            onChange={(e) => updateConfig({ dokuClientId: e.target.value })}
-                                            placeholder="MCH-xxx atau GPP-xxx"
-                                            disabled={!config.paymentEnabled}
-                                            style={{ width: '100%', padding: '10px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white' }}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', color: 'var(--color-text-secondary)' }}>Secret Key (Shared Key)</label>
-                                        <input
-                                            type="password"
-                                            value={config.dokuSecretKey}
-                                            onChange={(e) => updateConfig({ dokuSecretKey: e.target.value })}
-                                            placeholder="SK-xxx"
-                                            disabled={!config.paymentEnabled}
-                                            style={{ width: '100%', padding: '10px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white' }}
-                                        />
-                                    </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
-                                        <input
-                                            type="checkbox"
-                                            id="dokuSandbox"
-                                            checked={config.dokuSandbox}
-                                            onChange={(e) => updateConfig({ dokuSandbox: e.target.checked })}
-                                            disabled={!config.paymentEnabled}
-                                            style={{ width: '18px', height: '18px', cursor: 'pointer' }}
-                                        />
-                                        <label htmlFor="dokuSandbox" style={{ fontSize: '14px', color: 'white', cursor: 'pointer' }}>
-                                            DOKU Sandbox Mode (Gunakan API testing Sandbox)
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Payment Instructions</h3>
-                            <p>Text shown to users during payment</p>
-                            <textarea
-                                value={config.paymentInstructions}
-                                onChange={(e) => updateConfig({ paymentInstructions: e.target.value })}
-                                disabled={!config.paymentEnabled}
-                                rows={4}
-                                style={{
-                                    width: '100%',
-                                    marginTop: '12px',
-                                    padding: '12px',
-                                    fontSize: '14px',
-                                    borderRadius: '8px',
-                                    border: '1px solid var(--color-border)',
-                                    background: 'var(--color-bg-tertiary)',
-                                    resize: 'vertical'
-                                }}
-                            />
-                        </div>
-                    </div>
                 )}
-
-                {/* History Tab */}
-                {activeTab === 'history' && (
-                    <div className={styles.historyTab}>
-                        <div className={styles.historyHeader}>
-                            <h3>Session History Log</h3>
-                            <span className={styles.historyCount}>Total: {historyTotal} sessions</span>
-                            <button
-                                className={styles.addButton}
-                                onClick={loadHistory}
-                                disabled={isLoadingHistory}
-                            >
-                                Refresh
-                            </button>
-                            <button
-                                className={styles.addButton}
-                                onClick={exportToCSV}
-                                disabled={isLoadingHistory || historyTotal === 0}
-                            >
-                                Export CSV
-                            </button>
-                        </div>
-
-                        {isLoadingHistory ? (
-                            <div className={styles.loadingState}>
-                                <div className={styles.spinner}></div>
-                                <p>Loading history...</p>
-                            </div>
-                        ) : historyData.length > 0 ? (
-                            <>
-                                <div className={styles.historyTable}>
-                                    <div className={styles.tableHeader}>
-                                        <span>Email</span>
-                                        <span>Frame</span>
-                                        <span>Prints</span>
-                                        <span>Gallery</span>
-                                        <span>Tanggal</span>
-                                        <span>Jam</span>
-                                    </div>
-                                    {historyData.map(item => (
-                                        <div key={item.id} className={styles.tableRow}>
-                                            <span className={styles.emailCell}>
-                                                {item.email || <em style={{ opacity: 0.5 }}>No email</em>}
-                                            </span>
-                                            <span className={styles.frameCell}>
-                                                {item.frame_name || '-'}
-                                            </span>
-                                            <span className={styles.printCell}>
-                                                {item.print_count}
-                                            </span>
-                                            <span className={styles.galleryCell}>
-                                                <a
-                                                    href={item.gallery_url}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className={styles.galleryLink}
-                                                >
-                                                    View
-                                                </a>
-                                            </span>
-                                            <span className={styles.dateCell}>
-                                                {new Date(item.created_at).toLocaleDateString('id-ID', {
-                                                    day: '2-digit',
-                                                    month: 'short',
-                                                    year: 'numeric'
-                                                })}
-                                            </span>
-                                            <span className={styles.timeCell}>
-                                                {new Date(item.created_at).toLocaleTimeString('id-ID', {
-                                                    hour: '2-digit',
-                                                    minute: '2-digit'
-                                                })}
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-
-                                {/* Pagination */}
-                                <div className={styles.pagination}>
-                                    <button
-                                        onClick={() => setHistoryPage(p => Math.max(0, p - 1))}
-                                        disabled={historyPage === 0}
-                                    >
-                                        ← Previous
-                                    </button>
-                                    <span>Page {historyPage + 1} of {Math.ceil(historyTotal / 20)}</span>
-                                    <button
-                                        onClick={() => setHistoryPage(p => p + 1)}
-                                        disabled={(historyPage + 1) * 20 >= historyTotal}
-                                    >
-                                        Next →
-                                    </button>
-                                </div>
-                            </>
-                        ) : (
-                            <div className={styles.emptyState} style={{ padding: '60px 20px' }}>
-                                <p>No session history yet</p>
-                                <p>Sessions will appear here after photos are taken</p>
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                {/* Sharing Configuration Tab */}
-                {activeTab === 'sharing' && (
-                    <div className={styles.timersTab}>
-                        <div className={styles.timerCard}>
-                            <h3>Event File Sharing Mode</h3>
-                            <p>Choose how guests will receive their digital copies</p>
-
-                            <div className={styles.timerInput} style={{ marginTop: '20px', display: 'flex', gap: '20px', flexDirection: 'column' }}>
-                                <label style={{ display: 'flex', alignItems: 'center', gap: '15px', cursor: 'pointer', padding: '15px', border: config.sharingMode === 'cloud' ? '2px solid #000' : '2px solid #e5e7eb', borderRadius: '12px' }}>
-                                    <input
-                                        type="radio"
-                                        name="sharingMode"
-                                        value="cloud"
-                                        checked={config.sharingMode === 'cloud' || !config.sharingMode}
-                                        onChange={() => updateConfig({ sharingMode: 'cloud' })}
-                                        style={{ width: '20px', height: '20px' }}
-                                    />
-                                    <div>
-                                        <div style={{ fontWeight: 'bold', fontSize: '16px' }}>Cloud Server (Supabase/Google Drive)</div>
-                                        <div style={{ fontSize: '13px', color: '#6b7280', marginTop: '4px' }}>Guests need internet access to download files. QR code points to an online web gallery.</div>
-                                        {(config.sharingMode === 'cloud' || !config.sharingMode) && (
-                                            <div style={{ marginTop: '12px' }}>
-                                                <label style={{ display: 'block', fontSize: '12px', color: '#6b7280', marginBottom: '4px' }}>Cloud Portal Base URL (e.g. https://sebooth.app)</label>
-                                                <input
-                                                    type="url"
-                                                    value={config.cloudPortalUrl || ''}
-                                                    onChange={(e) => updateConfig({ cloudPortalUrl: e.target.value })}
-                                                    placeholder="https://your-domain.vercel.app"
-                                                    style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '14px' }}
-                                                    onClick={(e) => e.stopPropagation()}
-                                                />
-                                            </div>
-                                        )}
-                                    </div>
-                                </label>
-
-                                <label style={{ display: 'flex', alignItems: 'center', gap: '15px', cursor: 'pointer', padding: '15px', border: config.sharingMode === 'local' ? '2px solid #000' : '2px solid #e5e7eb', borderRadius: '12px' }}>
-                                    <input
-                                        type="radio"
-                                        name="sharingMode"
-                                        value="local"
-                                        checked={config.sharingMode === 'local'}
-                                        onChange={() => updateConfig({ sharingMode: 'local' })}
-                                        style={{ width: '20px', height: '20px' }}
-                                    />
-                                    <div>
-                                        <div style={{ fontSize: '13px', color: '#6b7280', marginTop: '4px' }}>No internet required for guests. They connect to this laptop's Mobile Hotspot to download instantly.</div>
-                                    </div>
-                                </label>
-
-                                {config.sharingMode === 'local' && (
-                                    <div style={{ marginTop: '10px', padding: '20px', background: 'rgba(255,255,255,0.05)', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                                        <h4 style={{ margin: '0 0 15px 0', color: 'white', fontSize: '16px' }}>Hotspot Configuration (For Auto-Connect)</h4>
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
-                                            <div className={styles.formGroup}>
-                                                <label>Hotspot SSID (Network Name)</label>
-                                                <input
-                                                    type="text"
-                                                    value={config.wifiSsid || ''}
-                                                    onChange={e => updateConfig({ wifiSsid: e.target.value })}
-                                                    placeholder="e.g. Sebooth_WiFi"
-                                                    className={styles.input}
-                                                />
-                                            </div>
-                                            <div className={styles.formGroup}>
-                                                <label>Hotspot Password</label>
-                                                <input
-                                                    type="text"
-                                                    value={config.wifiPassword || ''}
-                                                    onChange={e => updateConfig({ wifiPassword: e.target.value })}
-                                                    placeholder="Required for auto-connect QR"
-                                                    className={styles.input}
-                                                />
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {config.sharingMode === 'local' && localIp && (
-                                    <div style={{ marginTop: '10px', padding: '20px', background: 'rgba(254, 107, 0, 0.1)', borderRadius: '12px', border: '1px solid rgba(254, 107, 0, 0.3)' }}>
-                                        <h4 style={{ margin: '0 0 10px 0', color: '#ffa366', fontSize: '16px' }}>Remote Admin Monitor</h4>
-                                        <p style={{ margin: '0 0 15px 0', color: '#9ca3af', fontSize: '14px', lineHeight: '1.5' }}>
-                                            To view sessions and remotely trigger prints from another device (like your phone or tablet), connect that device to this laptop's WiFi hotspot and open this URL in your browser:
-                                        </p>
-                                        <div style={{
-                                            background: '#000',
-                                            padding: '12px 16px',
-                                            borderRadius: '8px',
-                                            fontFamily: 'monospace',
-                                            fontSize: '18px',
-                                            color: '#10b981',
-                                            textAlign: 'center',
-                                            userSelect: 'all'
-                                        }}>
-                                            http://{localIp}:5050/monitor?k={lanKey}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Printers Configuration Tab */}
-                {activeTab === 'printers' && (
-                    <div className={styles.timersTab}>
-                        {/* Camera Mode Section */}
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Camera Mode</h3>
-                            <p>Choose between webcam screenshot or DSLR trigger (native Windows WIA)</p>
-                            <div style={{ marginTop: '15px', display: 'flex', gap: '15px', flexDirection: 'column' }}>
-                                <label style={{
-                                    display: 'flex', alignItems: 'center', gap: '15px', cursor: 'pointer',
-                                    padding: '15px',
-                                    border: config.cameraMode === 'mock' ? '2px solid #10b981' : '2px solid rgba(255,255,255,0.1)',
-                                    borderRadius: '12px',
-                                    background: config.cameraMode === 'mock' ? 'rgba(16,185,129,0.1)' : 'transparent'
-                                }}>
-                                    <input
-                                        type="radio"
-                                        name="cameraMode"
-                                        value="mock"
-                                        checked={config.cameraMode === 'mock' || !config.cameraMode}
-                                        onChange={async () => {
-                                            updateConfig({ cameraMode: 'mock' })
-                                            await window.api.camera.useMock()
-                                        }}
-                                        style={{ width: '20px', height: '20px' }}
-                                    />
-                                    <div>
-                                        <div style={{ fontWeight: 'bold', fontSize: '16px', color: 'white' }}>Mock Camera (Webcam)</div>
-                                        <div style={{ fontSize: '13px', color: '#9ca3af', marginTop: '4px' }}>Uses built-in webcam or external USB webcam. Takes screenshot from video feed.</div>
-                                    </div>
-                                </label>
-
-                                <label style={{
-                                    display: 'flex', alignItems: 'center', gap: '15px', cursor: 'pointer',
-                                    padding: '15px',
-                                    border: config.cameraMode === 'ptp' ? '2px solid #ef4444' : '2px solid rgba(255,255,255,0.1)',
-                                    borderRadius: '12px',
-                                    background: config.cameraMode === 'ptp' ? 'rgba(239,68,68,0.1)' : 'transparent'
-                                }}>
-                                    <input
-                                        type="radio"
-                                        name="cameraMode"
-                                        value="ptp"
-                                        checked={config.cameraMode === 'ptp'}
-                                        onChange={async () => {
-                                            updateConfig({ cameraMode: 'ptp' })
-                                            await window.api.camera.useDirectPtp()
-                                        }}
-                                        style={{ width: '20px', height: '20px' }}
-                                    />
-                                    <div>
-                                        <div style={{ fontWeight: 'bold', fontSize: '16px', color: 'white' }}>DSLR Camera (digiCamControl)</div>
-                                        <div style={{ fontSize: '13px', color: '#9ca3af', marginTop: '4px' }}>
-                                            Full Control: Shutter, ISO, Aperture, Shutter Speed, Live View. 
-                                            Menggunakan digiCamControl HTTP API.
-                                        </div>
-                                    </div>
-                                </label>
-
-                                <label style={{
-                                    display: 'flex', alignItems: 'center', gap: '15px', cursor: 'pointer',
-                                    padding: '15px',
-                                    border: config.cameraMode === 'edsdk' ? '2px solid #f59e0b' : '2px solid rgba(255,255,255,0.1)',
-                                    borderRadius: '12px',
-                                    background: config.cameraMode === 'edsdk' ? 'rgba(245,158,11,0.1)' : 'transparent'
-                                }}>
-                                    <input
-                                        type="radio"
-                                        name="cameraMode"
-                                        value="edsdk"
-                                        checked={config.cameraMode === 'edsdk'}
-                                        onChange={async () => {
-                                            updateConfig({ cameraMode: 'edsdk' })
-                                            await window.api.camera.useCanonEdsdk()
-                                        }}
-                                        style={{ width: '20px', height: '20px' }}
-                                    />
-                                    <div>
-                                        <div style={{ fontWeight: 'bold', fontSize: '16px', color: 'white' }}>Canon EDSDK (dslrBooth Engine)</div>
-                                        <div style={{ fontSize: '13px', color: '#9ca3af', marginTop: '4px' }}>
-                                            <strong style={{ color: '#f59e0b' }}>RECOMMENDED untuk Canon</strong> — Menggunakan Canon EDSDK native SDK (engine yang sama dengan dslrBooth).
-                                            Trigger tercepat (~200ms), event-driven capture, foto langsung ke RAM. 
-                                            Support: Canon EOS 1300D, 60D, 70D, 80D, 5D, 6D, R series.
-                                        </div>
-                                    </div>
-                                </label>
-
-                                <label style={{
-                                    display: 'flex', alignItems: 'center', gap: '15px', cursor: 'pointer',
-                                    padding: '15px',
-                                    border: config.cameraMode === 'dslr' ? '2px solid #fe6b00' : '2px solid rgba(255,255,255,0.1)',
-                                    borderRadius: '12px',
-                                    background: config.cameraMode === 'dslr' ? 'rgba(254, 107, 0,0.1)' : 'transparent'
-                                }}>
-                                    <input
-                                        type="radio"
-                                        name="cameraMode"
-                                        value="dslr"
-                                        checked={config.cameraMode === 'dslr'}
-                                        onChange={async () => {
-                                            updateConfig({ cameraMode: 'dslr' })
-                                            await window.api.camera.useReal()
-                                        }}
-                                        style={{ width: '20px', height: '20px' }}
-                                    />
-                                    <div>
-                                        <div style={{ fontWeight: 'bold', fontSize: '16px', color: 'white' }}>DSLR Camera (CLI Mode)</div>
-                                        <div style={{ fontSize: '13px', color: '#9ca3af', marginTop: '4px' }}>
-                                            Legacy Mode: Uses external dslr-remote or DSLR Remote Pro.
-                                        </div>
-                                    </div>
-                                </label>
-                            </div>
-
-                            {config.cameraMode === 'edsdk' && (
-                                <div style={{ marginTop: '15px', padding: '20px', background: 'rgba(245,158,11,0.05)', borderRadius: '12px', border: '1px solid rgba(245,158,11,0.3)' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-                                        <div>
-                                            <h4 style={{ margin: 0, color: '#fbbf24' }}>Canon EDSDK Control Panel</h4>
-                                            <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#9ca3af' }}>
-                                                Engine yang sama dengan dslrBooth — trigger langsung via Canon SDK
-                                            </p>
-                                        </div>
-                                        <div style={{ display: 'flex', gap: '8px' }}>
-                                            <button
-                                                disabled={cameraConnecting}
-                                                onClick={async () => {
-                                                    setCameraConnecting(true)
-                                                    setCaptureTestResult(null)
-                                                    try {
-                                                        const connectResult = await window.api.camera.connect('canon_edsdk_0')
-                                                        if (connectResult.success) {
-                                                            setCameraConnected(true)
-                                                        } else {
-                                                            setCaptureTestResult(`❌ ${connectResult.error || 'Gagal koneksi'}`)
-                                                        }
-                                                    } catch (e: any) {
-                                                        setCaptureTestResult(`❌ ${e.message}`)
-                                                    }
-                                                    setCameraConnecting(false)
-                                                }}
-                                                style={{
-                                                    padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
-                                                    background: cameraConnected ? '#22c55e' : '#f59e0b',
-                                                    color: 'white', border: 'none', fontSize: '13px', fontWeight: 'bold'
-                                                }}
-                                            >
-                                                {cameraConnecting ? '⏳ Connecting...' : cameraConnected ? '✅ Connected' : 'Connect Camera'}
-                                            </button>
-                                            <button
-                                                onClick={async () => {
-                                                    setCaptureTestResult('⏳ Triggering shutter...')
-                                                    try {
-                                                        const result = await window.api.camera.capture('test_edsdk')
-                                                        if (result.success && result.data?.success) {
-                                                            setCaptureTestResult(`✅ Capture berhasil! File: ${result.data.imagePath}`)
-                                                        } else {
-                                                            setCaptureTestResult(`❌ ${result.data?.error || result.error || 'Capture gagal'}`)
-                                                        }
-                                                    } catch (e: any) {
-                                                        setCaptureTestResult(`❌ ${e.message}`)
-                                                    }
-                                                }}
-                                                style={{
-                                                    padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
-                                                    background: '#dc2626', color: 'white', border: 'none', fontSize: '13px', fontWeight: 'bold'
-                                                }}
-                                            >
-                                                Test Capture
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    {captureTestResult && (
-                                        <div style={{
-                                            padding: '10px 15px', borderRadius: '8px', fontSize: '13px',
-                                            background: captureTestResult.includes('✅') ? 'rgba(34,197,94,0.1)' : captureTestResult.includes('⏳') ? 'rgba(245,158,11,0.1)' : 'rgba(239,68,68,0.1)',
-                                            color: captureTestResult.includes('✅') ? '#86efac' : captureTestResult.includes('⏳') ? '#fbbf24' : '#fca5a5',
-                                            border: `1px solid ${captureTestResult.includes('✅') ? 'rgba(34,197,94,0.3)' : captureTestResult.includes('⏳') ? 'rgba(245,158,11,0.3)' : 'rgba(239,68,68,0.3)'}`
-                                        }}>
-                                            {captureTestResult}
-                                        </div>
-                                    )}
-
-                                    <div style={{ marginTop: '12px', padding: '14px', background: 'rgba(0,0,0,0.2)', borderRadius: '8px' }}>
-                                        <h4 style={{ margin: 0, color: '#e5e7eb' }}>Eksposur kamera</h4>
-                                        <p style={{ margin: '4px 0 10px', fontSize: '12px', color: '#9ca3af' }}>
-                                            Template memasang ISO dan shutter dari program, juga setiap kamera tersambung. Dial kamera harus di mode M. Aperture tetap diatur dari kamera.
-                                        </p>
-                                        <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
-                                            {(['manual', 'indoor', 'outdoor'] as const).map(name => (
-                                                <button
-                                                    key={name}
-                                                    onClick={() => {
-                                                        updateConfig({ exposurePreset: name })
-                                                        if (name === 'manual') setExposureStatus('Mengikuti pengaturan di kamera.')
-                                                        else applyExposure(config.exposurePresets?.[name] ?? DEFAULT_EXPOSURE_PRESETS[name])
-                                                    }}
-                                                    style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '13px', color: 'white', background: (config.exposurePreset ?? 'manual') === name ? '#fe6b00' : '#374151' }}
-                                                >
-                                                    {name === 'manual' ? 'Dari kamera' : name === 'indoor' ? 'Indoor' : 'Outdoor'}
-                                                </button>
-                                            ))}
-                                        </div>
-                                        {(config.exposurePreset === 'indoor' || config.exposurePreset === 'outdoor') && (() => {
-                                            const name = config.exposurePreset
-                                            const presets = config.exposurePresets ?? DEFAULT_EXPOSURE_PRESETS
-                                            const current = presets[name] ?? DEFAULT_EXPOSURE_PRESETS[name]
-                                            const change = (next: ExposurePreset) => {
-                                                updateConfig({ exposurePresets: { ...DEFAULT_EXPOSURE_PRESETS, ...presets, [name]: next } })
-                                                applyExposure(next)
-                                            }
-                                            const selectStyle = { width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: '#1a1a2e', color: 'white', fontSize: '13px' }
-                                            return (
-                                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                                                    <label style={{ fontSize: '12px', color: '#d4d4d8' }}>
-                                                        ISO
-                                                        <select style={selectStyle} value={current.iso} onChange={(e) => change({ ...current, iso: e.target.value })}>
-                                                            {Object.keys(CANON_ISO).map(v => <option key={v} value={v}>{v}</option>)}
-                                                        </select>
-                                                    </label>
-                                                    <label style={{ fontSize: '12px', color: '#d4d4d8' }}>
-                                                        Shutter speed
-                                                        <select style={selectStyle} value={current.shutter} onChange={(e) => change({ ...current, shutter: e.target.value })}>
-                                                            {Object.keys(CANON_SHUTTER).map(v => <option key={v} value={v}>{v}</option>)}
-                                                        </select>
-                                                    </label>
-                                                </div>
-                                            )
-                                        })()}
-                                        {exposureStatus && <p style={{ margin: '10px 0 0', fontSize: '12px', color: '#d4d4d8' }}>{exposureStatus}</p>}
-                                    </div>
-
-                                    <div style={{ marginTop: '12px', padding: '12px', background: 'rgba(245,158,11,0.08)', borderRadius: '8px', fontSize: '12px', color: '#d4d4d8' }}>
-                                        <strong style={{ color: '#fbbf24' }}>ℹ️ Tips:</strong>
-                                        <ul style={{ margin: '6px 0 0', paddingLeft: '18px', lineHeight: '1.6' }}>
-                                            <li>Pastikan kamera Canon dalam mode <strong>PTP</strong> (bukan MTP/Auto)</li>
-                                            <li>Tutup semua aplikasi kamera lainnya (EOS Utility, dslrBooth, digiCamControl)</li>
-                                            <li>Jika gagal, coba cabut dan pasang kembali kabel USB</li>
-                                            <li>Canon 1300D, 60D, 70D, 80D, 5D, 6D, R series didukung</li>
-                                        </ul>
-                                    </div>
-                                </div>
-                            )}
-
-                            {config.cameraMode === 'ptp' && (
-                                <div style={{ marginTop: '15px', padding: '20px', background: 'rgba(239,68,68,0.05)', borderRadius: '12px', border: '1px solid rgba(239,68,68,0.3)' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-                                        <div>
-                                            <h4 style={{ margin: 0, color: '#fca5a5' }}>Camera Control Panel (digiCamControl)</h4>
-                                            <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#9ca3af' }}>
-                                                Full control: Shutter, ISO, Aperture, Shutter Speed, Live View
-                                            </p>
-                                        </div>
-                                        <div style={{ display: 'flex', gap: '8px' }}>
-                                            <button
-                                                disabled={cameraConnecting}
-                                                onClick={async () => {
-                                                    setCameraConnecting(true)
-                                                    setCaptureTestResult(null)
-                                                    try {
-                                                        // Connect to camera
-                                                        const connectResult = await window.api.camera.connect('digicam_http_0')
-                                                        if (connectResult.success) {
-                                                            setCameraConnected(true)
-                                                            // Load camera settings
-                                                            setCameraSettingsLoading(true)
-                                                            try {
-                                                                const [iso, aperture, shutter, wb] = await Promise.all([
-                                                                    window.api.camera.getAvailableValues('iso'),
-                                                                    window.api.camera.getAvailableValues('aperture'),
-                                                                    window.api.camera.getAvailableValues('shutterspeed'),
-                                                                    window.api.camera.getAvailableValues('whitebalance')
-                                                                ])
-                                                                if (iso.success && iso.data) setIsoValues(iso.data)
-                                                                if (aperture.success && aperture.data) setApertureValues(aperture.data)
-                                                                if (shutter.success && shutter.data) setShutterValues(shutter.data)
-                                                                if (wb.success && wb.data) setWbValues(wb.data)
-                                                            } catch (e) { console.error('Failed to load camera settings:', e) }
-                                                            setCameraSettingsLoading(false)
-
-                                                            // Start live view
-                                                            try {
-                                                                await window.api.camera.startLiveView()
-                                                                const urlResult = await window.api.camera.getLiveViewUrl()
-                                                                if (urlResult.success && urlResult.data) {
-                                                                    setLiveViewUrl(urlResult.data)
-                                                                    setLiveViewActive(true)
-                                                                    // Refresh live view image periodically
-                                                                    if (liveViewTimerRef.current) clearInterval(liveViewTimerRef.current)
-                                                                    liveViewTimerRef.current = setInterval(() => {
-                                                                        setLiveViewKey(k => k + 1)
-                                                                    }, 200)
-                                                                }
-                                                            } catch (e) { console.error('Failed to start live view:', e) }
-                                                        } else {
-                                                            setCaptureTestResult('❌ Gagal connect: ' + (connectResult.error || 'Unknown'))
-                                                        }
-                                                    } catch (e: any) {
-                                                        setCaptureTestResult('❌ Error: ' + e.message)
-                                                    }
-                                                    setCameraConnecting(false)
-                                                }}
-                                                style={{
-                                                    padding: '8px 16px', borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '13px',
-                                                    background: cameraConnected ? '#10b981' : '#ef4444', color: 'white',
-                                                    opacity: cameraConnecting ? 0.6 : 1
-                                                }}
-                                            >
-                                                {cameraConnecting ? '⏳ Connecting...' : cameraConnected ? '✅ Connected' : 'Connect Camera'}
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    {/* Live View Preview */}
-                                    {liveViewActive && liveViewUrl && (
-                                        <div style={{ marginBottom: '15px', borderRadius: '10px', overflow: 'hidden', border: '2px solid rgba(239,68,68,0.3)', background: '#000', textAlign: 'center' }}>
-                                            <img
-                                                key={liveViewKey}
-                                                src={`${liveViewUrl}?t=${liveViewKey}`}
-                                                alt="Live View"
-                                                style={{ maxWidth: '100%', maxHeight: '300px', objectFit: 'contain' }}
-                                                onError={(e) => {
-                                                    // Hide broken image icon
-                                                    (e.target as HTMLImageElement).style.display = 'none'
-                                                }}
-                                                onLoad={(e) => {
-                                                    (e.target as HTMLImageElement).style.display = 'block'
-                                                }}
-                                            />
-                                            <p style={{ margin: '4px 0', fontSize: '11px', color: '#666' }}>Live View from Camera Sensor</p>
-                                        </div>
-                                    )}
-
-                                    {/* Camera Settings Dropdowns */}
-                                    {cameraConnected && (
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '15px' }}>
-                                            {/* ISO */}
-                                            <div style={{ background: 'rgba(0,0,0,0.2)', padding: '10px', borderRadius: '8px' }}>
-                                                <label style={{ display: 'block', fontSize: '12px', color: '#fca5a5', marginBottom: '4px', fontWeight: 'bold' }}>ISO</label>
-                                                <select
-                                                    value={isoValues.current}
-                                                    onChange={async (e) => {
-                                                        const val = e.target.value
-                                                        setIsoValues(prev => ({ ...prev, current: val }))
-                                                        await window.api.camera.setProperty('iso', val)
-                                                    }}
-                                                    disabled={cameraSettingsLoading}
-                                                    style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: '#1a1a2e', color: 'white', fontSize: '13px' }}
-                                                >
-                                                    {isoValues.available.length > 0 ? (
-                                                        isoValues.available.map(v => <option key={v} value={v}>{v}</option>)
-                                                    ) : (
-                                                        <option>{isoValues.current || 'Loading...'}</option>
-                                                    )}
-                                                </select>
-                                            </div>
-
-                                            {/* Aperture */}
-                                            <div style={{ background: 'rgba(0,0,0,0.2)', padding: '10px', borderRadius: '8px' }}>
-                                                <label style={{ display: 'block', fontSize: '12px', color: '#fca5a5', marginBottom: '4px', fontWeight: 'bold' }}>Aperture</label>
-                                                <select
-                                                    value={apertureValues.current}
-                                                    onChange={async (e) => {
-                                                        const val = e.target.value
-                                                        setApertureValues(prev => ({ ...prev, current: val }))
-                                                        await window.api.camera.setProperty('aperture', val)
-                                                    }}
-                                                    disabled={cameraSettingsLoading}
-                                                    style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: '#1a1a2e', color: 'white', fontSize: '13px' }}
-                                                >
-                                                    {apertureValues.available.length > 0 ? (
-                                                        apertureValues.available.map(v => <option key={v} value={v}>{v}</option>)
-                                                    ) : (
-                                                        <option>{apertureValues.current || 'Loading...'}</option>
-                                                    )}
-                                                </select>
-                                            </div>
-
-                                            {/* Shutter Speed */}
-                                            <div style={{ background: 'rgba(0,0,0,0.2)', padding: '10px', borderRadius: '8px' }}>
-                                                <label style={{ display: 'block', fontSize: '12px', color: '#fca5a5', marginBottom: '4px', fontWeight: 'bold' }}>Shutter Speed</label>
-                                                <select
-                                                    value={shutterValues.current}
-                                                    onChange={async (e) => {
-                                                        const val = e.target.value
-                                                        setShutterValues(prev => ({ ...prev, current: val }))
-                                                        await window.api.camera.setProperty('shutterspeed', val)
-                                                    }}
-                                                    disabled={cameraSettingsLoading}
-                                                    style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: '#1a1a2e', color: 'white', fontSize: '13px' }}
-                                                >
-                                                    {shutterValues.available.length > 0 ? (
-                                                        shutterValues.available.map(v => <option key={v} value={v}>{v}</option>)
-                                                    ) : (
-                                                        <option>{shutterValues.current || 'Loading...'}</option>
-                                                    )}
-                                                </select>
-                                            </div>
-
-                                            {/* White Balance */}
-                                            <div style={{ background: 'rgba(0,0,0,0.2)', padding: '10px', borderRadius: '8px' }}>
-                                                <label style={{ display: 'block', fontSize: '12px', color: '#fca5a5', marginBottom: '4px', fontWeight: 'bold' }}>White Balance</label>
-                                                <select
-                                                    value={wbValues.current}
-                                                    onChange={async (e) => {
-                                                        const val = e.target.value
-                                                        setWbValues(prev => ({ ...prev, current: val }))
-                                                        await window.api.camera.setProperty('whitebalance', val)
-                                                    }}
-                                                    disabled={cameraSettingsLoading}
-                                                    style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: '#1a1a2e', color: 'white', fontSize: '13px' }}
-                                                >
-                                                    {wbValues.available.length > 0 ? (
-                                                        wbValues.available.map(v => <option key={v} value={v}>{v}</option>)
-                                                    ) : (
-                                                        <option>{wbValues.current || 'Loading...'}</option>
-                                                    )}
-                                                </select>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* Action Buttons */}
-                                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                                        <button
-                                            disabled={!cameraConnected}
-                                            onClick={async () => {
-                                                setCaptureTestResult('⏳ Capturing...')
-                                                try {
-                                                    const result = await window.api.camera.capture('admin_test')
-                                                    if (result.success && result.data?.success) {
-                                                        setCaptureTestResult('✅ Capture berhasil! ')
-                                                    } else {
-                                                        setCaptureTestResult('❌ Gagal: ' + (result.data?.error || result.error || 'Unknown'))
-                                                    }
-                                                } catch (e: any) {
-                                                    setCaptureTestResult('❌ Error: ' + e.message)
-                                                }
-                                            }}
-                                            style={{ padding: '10px 20px', background: cameraConnected ? '#ef4444' : '#444', color: 'white', border: 'none', borderRadius: '8px', cursor: cameraConnected ? 'pointer' : 'not-allowed', fontWeight: 'bold', fontSize: '14px' }}
-                                        >
-                                            TEST CAPTURE
-                                        </button>
-
-                                        <button
-                                            disabled={!cameraConnected}
-                                            onClick={async () => {
-                                                setCameraSettingsLoading(true)
-                                                try {
-                                                    const [iso, aperture, shutter, wb] = await Promise.all([
-                                                        window.api.camera.getAvailableValues('iso'),
-                                                        window.api.camera.getAvailableValues('aperture'),
-                                                        window.api.camera.getAvailableValues('shutterspeed'),
-                                                        window.api.camera.getAvailableValues('whitebalance')
-                                                    ])
-                                                    if (iso.success && iso.data) setIsoValues(iso.data)
-                                                    if (aperture.success && aperture.data) setApertureValues(aperture.data)
-                                                    if (shutter.success && shutter.data) setShutterValues(shutter.data)
-                                                    if (wb.success && wb.data) setWbValues(wb.data)
-                                                } catch (e) { console.error('Refresh settings error:', e) }
-                                                setCameraSettingsLoading(false)
-                                            }}
-                                            style={{ padding: '10px 20px', background: '#fe6b00', color: 'white', border: 'none', borderRadius: '8px', cursor: cameraConnected ? 'pointer' : 'not-allowed', fontWeight: 'bold', fontSize: '14px' }}
-                                        >
-                                            Refresh Settings
-                                        </button>
-
-                                        {liveViewActive ? (
-                                            <button
-                                                onClick={async () => {
-                                                    if (liveViewTimerRef.current) { clearInterval(liveViewTimerRef.current); liveViewTimerRef.current = null }
-                                                    await window.api.camera.stopLiveView()
-                                                    setLiveViewActive(false)
-                                                    setLiveViewUrl(null)
-                                                }}
-                                                style={{ padding: '10px 20px', background: '#f59e0b', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}
-                                            >
-                                                Stop Live View
-                                            </button>
-                                        ) : cameraConnected ? (
-                                            <button
-                                                onClick={async () => {
-                                                    await window.api.camera.startLiveView()
-                                                    const urlResult = await window.api.camera.getLiveViewUrl()
-                                                    if (urlResult.success && urlResult.data) {
-                                                        setLiveViewUrl(urlResult.data)
-                                                        setLiveViewActive(true)
-                                                        if (liveViewTimerRef.current) clearInterval(liveViewTimerRef.current)
-                                                        liveViewTimerRef.current = setInterval(() => setLiveViewKey(k => k + 1), 200)
-                                                    }
-                                                }}
-                                                style={{ padding: '10px 20px', background: '#10b981', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}
-                                            >
-                                                Start Live View
-                                            </button>
-                                        ) : null}
-                                    </div>
-
-                                    {/* Result Message */}
-                                    {captureTestResult && (
-                                        <div style={{ marginTop: '10px', padding: '10px', borderRadius: '8px', background: captureTestResult.startsWith('✅') ? 'rgba(16,185,129,0.1)' : captureTestResult.startsWith('⏳') ? 'rgba(254, 107, 0,0.1)' : 'rgba(239,68,68,0.1)', color: captureTestResult.startsWith('✅') ? '#10b981' : captureTestResult.startsWith('⏳') ? '#ffa366' : '#ef4444', fontSize: '13px' }}>
-                                            {captureTestResult}
-                                        </div>
-                                    )}
-
-                                    {/* Setup instructions */}
-                                    {!cameraConnected && (
-                                        <div style={{ marginTop: '15px', padding: '12px', background: 'rgba(0,0,0,0.2)', borderRadius: '8px', fontSize: '12px', color: '#9ca3af', lineHeight: '1.8' }}>
-                                            <b style={{ color: '#fca5a5' }}>Setup Awal (1x saja):</b><br/>
-                                            1. Hubungkan kamera Canon via USB<br/>
-                                            2. Buka <b>CameraControl.exe</b> (digiCamControl) → pastikan kamera terdeteksi<br/>
-                                            3. Buka <b>Settings → Webserver</b> → centang <b>"Use web server"</b><br/>
-                                            4. Restart CameraControl.exe<br/>
-                                            5. Klik tombol <b>"Connect Camera"</b> di atas
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-
-                            {config.cameraMode === 'dslr' && (
-                                <div style={{ marginTop: '15px', padding: '15px', background: 'rgba(254, 107, 0,0.1)', borderRadius: '10px', border: '1px solid rgba(254, 107, 0,0.3)' }}>
-                                    <p style={{ margin: 0, fontSize: '13px', color: '#ffa366', lineHeight: '1.6' }}>
-                                        <b>Mode CLI (Best Performance)</b><br />
-                                        • <b>Live Preview:</b> Gunakan <b>Canon EOS Webcam Utility</b> (Gratis).<br />
-                                        • <b>Shutter / Jepret:</b> Menggunakan CLI ringan (dslr-remote).<br />
-                                        • Laptop tetap enteng & tidak lemot selama acara.
-                                    </p>
-                                    <button
-                                        onClick={async () => {
-                                            try {
-                                                const result = await window.api.camera.capture('admin_test')
-                                                if (result.success) alert('Shutter Berhasil Ter-trigger! ')
-                                                else alert('Gagal: ' + result.error)
-                                            } catch (e: any) {
-                                                alert('Error: ' + e.message)
-                                            }
-                                        }}
-                                        style={{ marginTop: '10px', background: '#fe6b00', color: 'white', border: 'none', padding: '8px 15px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
-                                    >
-                                        TEST CLI SHUTTER
-                                    </button>
-                                </div>
-                            )}
-
-                            <div style={{ marginTop: '20px', padding: '15px', background: 'var(--color-bg-tertiary)', borderRadius: '10px', border: '1px solid var(--color-border)' }}>
-                                <h4>Live Preview Source (Webcam / Capture Card)</h4>
-                                <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '10px' }}>
-                                    Pilih perangkat sumber video untuk preview di layar (misalnya USB Capture Card atau Webcam).
-                                </p>
-                                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                                    <select 
-                                        value={config.selectedCameraId || ''} 
-                                        onChange={(e) => updateConfig({ selectedCameraId: e.target.value })}
-                                        style={{
-                                            flex: 1,
-                                            maxWidth: '400px',
-                                            padding: '12px',
-                                            fontSize: '14px',
-                                            borderRadius: '8px',
-                                            border: '1px solid var(--color-border)',
-                                            background: 'var(--color-bg-primary)',
-                                            color: 'white',
-                                            cursor: 'pointer'
-                                        }}
-                                    >
-                                        <option value="" disabled={videoDevices.length > 0}>
-                                            {isLoadingDevices ? 'Memuat daftar kamera...' : 
-                                             videoDevices.length > 0 ? 'Select a camera...' : 'Tidak ada kamera ditemukan'}
-                                        </option>
-                                        {videoDevices.map((device, index) => (
-                                            <option key={device.deviceId} value={device.deviceId}>
-                                                {device.label || `Camera ${index + 1}`}
-                                            </option>
-                                        ))}
-                                    </select>
-                                    <button
-                                        onClick={async () => {
-                                            setIsLoadingDevices(true)
-                                            try {
-                                                let stream = null;
-                                                try {
-                                                    stream = await navigator.mediaDevices.getUserMedia({ video: true })
-                                                } catch (e) {
-                                                    console.warn('Manual refresh getUserMedia failed:', e)
-                                                }
-                                                const devices = await navigator.mediaDevices.enumerateDevices()
-                                                const videoInputs = devices.filter(device => device.kind === 'videoinput')
-                                                setVideoDevices(videoInputs)
-                                                if (stream) {
-                                                    stream.getTracks().forEach(track => track.stop())
-                                                }
-                                            } catch (err) {
-                                                console.error('Manual refresh of video devices failed:', err)
-                                            } finally {
-                                                setIsLoadingDevices(false)
-                                            }
-                                        }}
-                                        disabled={isLoadingDevices}
-                                        style={{
-                                            padding: '12px 18px',
-                                            fontSize: '14px',
-                                            borderRadius: '8px',
-                                            border: '1px solid var(--color-border)',
-                                            background: 'var(--color-bg-secondary)',
-                                            color: 'white',
-                                            cursor: 'pointer',
-                                            fontWeight: 'bold',
-                                            whiteSpace: 'nowrap'
-                                        }}
-                                    >
-                                        {isLoadingDevices ? '...' : 'REFRESH'}
-                                    </button>
-                                </div>
-
-                                {/* Camera Tilt / Rotation Controls in Camera Tab */}
-                                <div style={{ marginTop: '20px', paddingTop: '15px', borderTop: '1px dashed var(--color-border)' }}>
-                                    <h4 style={{ fontSize: '14px', marginBottom: '8px' }}>Rotasi Kamera (Camera Tilt)</h4>
-                                    <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '12px' }}>
-                                        Atur rotasi kamera jika posisi fisik kamera di-tilting 90 derajat untuk Mode Vertikal.
-                                    </p>
-                                    <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
-                                        <button
-                                            type="button"
-                                            onClick={() => updateConfig({ cameraRotation: (config.cameraRotation === 90 ? 0 : 90) })}
-                                            style={{
-                                                padding: '8px 16px',
-                                                borderRadius: '6px',
-                                                border: 'none',
-                                                background: (config.cameraRotation === 90 || config.cameraRotation === 270) ? '#10b981' : '#4b5563',
-                                                color: 'white',
-                                                fontWeight: 'bold',
-                                                fontSize: '13px',
-                                                cursor: 'pointer'
-                                            }}
-                                        >
-                                            {(config.cameraRotation === 90 || config.cameraRotation === 270) ? 'Kamera Dimiringkan (ON)' : 'Kamera Normal (OFF)'}
-                                        </button>
-                                        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-                                            {[
-                                                { label: '0°', val: 0 },
-                                                { label: '90° CW', val: 90 },
-                                                { label: '180°', val: 180 },
-                                                { label: '270° CCW', val: 270 }
-                                            ].map(opt => (
-                                                <label key={opt.val} style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '13px', color: 'white' }}>
-                                                    <input
-                                                        type="radio"
-                                                        name="cameraRotationCamTab"
-                                                        value={opt.val}
-                                                        checked={(config.cameraRotation || 0) === opt.val}
-                                                        onChange={() => updateConfig({ cameraRotation: opt.val as 0 | 90 | 180 | 270 })}
-                                                        style={{ accentColor: 'var(--clay-blue)' }}
-                                                    />
-                                                    {opt.label}
-                                                </label>
-                                            ))}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* DSLR Live View Zoom slider */}
-                                <div style={{ marginTop: '20px', paddingTop: '15px', borderTop: '1px solid var(--color-border)' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
-                                        <label style={{ fontSize: '14px', fontWeight: 'bold', color: 'white' }}>Zoom DSLR Live View</label>
-                                        <span style={{ fontSize: '14px', color: 'var(--color-text-secondary)', fontWeight: 'bold' }}>{Math.round((config.cameraZoom || 1.0) * 100)}%</span>
-                                    </div>
-                                    <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', margin: '0 0 10px 0' }}>
-                                        Perbesar gambar preview untuk memotong (crop) frame hitam atau pinggiran hitam di sekitar live view capture card.
-                                    </p>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                                        <input
-                                            type="range"
-                                            min="1.0"
-                                            max="2.0"
-                                            step="0.01"
-                                            value={config.cameraZoom || 1.0}
-                                            onChange={(e) => updateConfig({ cameraZoom: parseFloat(e.target.value) })}
-                                            style={{
-                                                flex: 1,
-                                                cursor: 'pointer',
-                                                accentColor: '#fe6b00'
-                                            }}
-                                        />
-                                        <button
-                                            onClick={() => updateConfig({ cameraZoom: 1.0 })}
-                                            style={{
-                                                padding: '8px 15px',
-                                                fontSize: '12px',
-                                                borderRadius: '6px',
-                                                border: '1px solid var(--color-border)',
-                                                background: 'var(--color-bg-secondary)',
-                                                color: 'white',
-                                                cursor: 'pointer',
-                                                fontWeight: 'bold'
-                                            }}
-                                        >
-                                            Reset
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Digital zoom: centre crop applied to preview, photo and live video */}
-                                <div style={{ marginTop: '20px', paddingTop: '15px', borderTop: '1px solid var(--color-border)' }}>
-                                    <label style={{ fontSize: '14px', fontWeight: 'bold', color: 'white' }}>Tampilan Kamera</label>
-                                    <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', margin: '5px 0 10px 0' }}>
-                                        Default view memotong bagian tengah ({Math.round(DEFAULT_VIEW_ZOOM * 100)}%), wide view memakai gambar penuh (100%). Berlaku untuk preview, foto, dan live video; pelanggan bisa menggantinya dengan tombol 2 di beranda dan saat foto.
-                                    </p>
-                                    <div style={{ display: 'flex', gap: '10px' }}>
-                                        {[
-                                            { label: `Default view (${Math.round(DEFAULT_VIEW_ZOOM * 100)}%)`, zoom: DEFAULT_VIEW_ZOOM, active: !isWideView(config.digitalZoom) },
-                                            { label: 'Wide view (100%)', zoom: WIDE_VIEW_ZOOM, active: isWideView(config.digitalZoom) }
-                                        ].map(opt => (
-                                            <button
-                                                key={opt.label}
-                                                onClick={() => updateConfig({ digitalZoom: opt.zoom })}
-                                                style={{
-                                                    padding: '8px 15px',
-                                                    fontSize: '13px',
-                                                    borderRadius: '6px',
-                                                    border: `1px solid ${opt.active ? '#fe6b00' : 'var(--color-border)'}`,
-                                                    background: opt.active ? '#fe6b00' : 'var(--color-bg-secondary)',
-                                                    color: 'white',
-                                                    cursor: 'pointer',
-                                                    fontWeight: 'bold'
-                                                }}
-                                            >
-                                                {opt.label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Auto-Printing System</h3>
-                            <p>Enable automatic printing after post-processing is complete</p>
-                            <div className={styles.timerToggle}>
-                                <label className={styles.toggleSwitch}>
-                                    <input
-                                        type="checkbox"
-                                        checked={config.printerEnabled}
-                                        onChange={(e) => updateConfig({ printerEnabled: e.target.checked })}
-                                    />
-                                    <span className={styles.toggleSlider}></span>
-                                </label>
-                                <span className={styles.toggleLabel}>
-                                    {config.printerEnabled ? 'Auto-Printing Enabled' : 'Auto-Printing Disabled'}
-                                </span>
-                            </div>
-                        </div>
-
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Sisa kertas printer</h3>
-                            <p>Dibaca langsung dari printer DNP (DS-RX1) lewat USB, diperbarui tiap menit.</p>
-                            {printerPaper ? (
-                                <div style={{ marginTop: '12px' }}>
-                                    <div style={{ fontSize: '32px', fontWeight: 700, color: printerPaper.remaining < 50 ? '#ef4444' : 'white' }}>
-                                        {printerPaper.remaining} lembar
-                                    </div>
-                                    <div style={{ fontSize: '13px', color: '#9ca3af', marginTop: '4px' }}>
-                                        Ukuran 4x6 = ±{printerPaper.remaining * 2} strip 2 inci · diperbarui {new Date(printerPaper.at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
-                                        {printerPaper.remaining < 50 ? ' · segera ganti roll' : ''}
-                                    </div>
-                                </div>
-                            ) : (
-                                <div style={{ marginTop: '12px', fontSize: '13px', color: '#9ca3af' }}>
-                                    Tidak terbaca. Printer DNP belum tercolok/menyala, atau printer bukan DNP.
-                                </div>
-                            )}
-                        </div>
-
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Printer Selection</h3>
-                            <p>Select which printer to use for photos and photostrips</p>
-                            
-                            <div style={{ marginTop: '15px' }}>
-                                <select 
-                                    value={config.printerName || ''} 
-                                    onChange={(e) => updateConfig({ printerName: e.target.value })}
-                                    disabled={!config.printerEnabled || availablePrinters.length === 0}
-                                    style={{
-                                        width: '100%',
-                                        maxWidth: '400px',
-                                        padding: '12px',
-                                        fontSize: '14px',
-                                        borderRadius: '8px',
-                                        border: '1px solid var(--color-border)',
-                                        background: 'var(--color-bg-tertiary)',
-                                        color: 'white',
-                                        cursor: (!config.printerEnabled || availablePrinters.length === 0) ? 'not-allowed' : 'pointer',
-                                        opacity: (!config.printerEnabled || availablePrinters.length === 0) ? 0.5 : 1
-                                    }}
-                                >
-                                    <option value="" disabled>Select a printer...</option>
-                                    {availablePrinters.map(printer => (
-                                        <option key={printer.name} value={printer.name}>
-                                            {printer.name} {printer.isDefault ? '(Default)' : ''}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            {availablePrinters.length === 0 && (
-                                <p style={{ color: 'var(--color-error)', marginTop: '10px', fontSize: '12px' }}>
-                                    No printers detected on this system.
-                                </p>
-                            )}
-                        </div>
-
-                        {/* Double Device — Remote Printing */}
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Double Device — Remote Printing</h3>
-                            <p>Connect 2 devices to share a single printer over LAN/Hotspot</p>
-
-                            {/* Device Name */}
-                            <div style={{ marginTop: '15px' }}>
-                                <label style={{ display: 'block', fontSize: '13px', color: '#9ca3af', marginBottom: '6px' }}>
-                                    Nama Device (Identitas)
-                                </label>
-                                <input
-                                    type="text"
-                                    value={config.deviceName || 'Booth A'}
-                                    onChange={(e) => updateConfig({ deviceName: e.target.value })}
-                                    placeholder="e.g. Booth A, Booth B"
-                                    style={{
-                                        width: '100%',
-                                        maxWidth: '300px',
-                                        padding: '10px 14px',
-                                        fontSize: '14px',
-                                        borderRadius: '8px',
-                                        border: '1px solid var(--color-border)',
-                                        background: 'var(--color-bg-tertiary)',
-                                        color: 'white'
-                                    }}
-                                />
-                            </div>
-
-                            {/* Print Mode Radio Buttons */}
-                            <div style={{ marginTop: '20px', display: 'flex', gap: '12px', flexDirection: 'column' }}>
-                                {/* Local Mode */}
-                                <label style={{
-                                    display: 'flex', alignItems: 'center', gap: '15px', cursor: 'pointer',
-                                    padding: '15px',
-                                    border: (!config.printServerEnabled && !config.printClientEnabled) ? '2px solid #10b981' : '2px solid rgba(255,255,255,0.1)',
-                                    borderRadius: '12px',
-                                    background: (!config.printServerEnabled && !config.printClientEnabled) ? 'rgba(16,185,129,0.1)' : 'transparent'
-                                }}>
-                                    <input
-                                        type="radio"
-                                        name="printMode"
-                                        checked={!config.printServerEnabled && !config.printClientEnabled}
-                                        onChange={() => updateConfig({ printServerEnabled: false, printClientEnabled: false })}
-                                        style={{ width: '20px', height: '20px' }}
-                                    />
-                                    <div>
-                                        <div style={{ fontWeight: 600 }}>Printer Lokal (Default)</div>
-                                        <div style={{ fontSize: '12px', color: '#9ca3af' }}>
-                                            Device ini mencetak langsung ke printer yang terhubung via USB
-                                        </div>
-                                    </div>
-                                </label>
-
-                                {/* Print Server Mode */}
-                                <label style={{
-                                    display: 'flex', alignItems: 'center', gap: '15px', cursor: 'pointer',
-                                    padding: '15px',
-                                    border: config.printServerEnabled ? '2px solid #fe6b00' : '2px solid rgba(255,255,255,0.1)',
-                                    borderRadius: '12px',
-                                    background: config.printServerEnabled ? 'rgba(254, 107, 0,0.1)' : 'transparent'
-                                }}>
-                                    <input
-                                        type="radio"
-                                        name="printMode"
-                                        checked={!!config.printServerEnabled}
-                                        onChange={() => updateConfig({ printServerEnabled: true, printClientEnabled: false })}
-                                        style={{ width: '20px', height: '20px' }}
-                                    />
-                                    <div>
-                                        <div style={{ fontWeight: 600 }}>Print Server (Terima dari device lain)</div>
-                                        <div style={{ fontSize: '12px', color: '#9ca3af' }}>
-                                            Device ini terhubung ke printer & menerima print job dari device lain via LAN
-                                        </div>
-                                    </div>
-                                </label>
-
-                                {/* Print Client Mode */}
-                                <label style={{
-                                    display: 'flex', alignItems: 'center', gap: '15px', cursor: 'pointer',
-                                    padding: '15px',
-                                    border: config.printClientEnabled ? '2px solid #f59e0b' : '2px solid rgba(255,255,255,0.1)',
-                                    borderRadius: '12px',
-                                    background: config.printClientEnabled ? 'rgba(245,158,11,0.1)' : 'transparent'
-                                }}>
-                                    <input
-                                        type="radio"
-                                        name="printMode"
-                                        checked={!!config.printClientEnabled}
-                                        onChange={() => updateConfig({ printClientEnabled: true, printServerEnabled: false })}
-                                        style={{ width: '20px', height: '20px' }}
-                                    />
-                                    <div>
-                                        <div style={{ fontWeight: 600 }}>Print Client (Kirim ke device lain)</div>
-                                        <div style={{ fontSize: '12px', color: '#9ca3af' }}>
-                                            Device ini mengirim print job ke Print Server device lain via LAN
-                                        </div>
-                                    </div>
-                                </label>
-                            </div>
-
-                            {/* Print Server Info — shown when this device is Print Server */}
-                            {config.printServerEnabled && (
-                                <div style={{
-                                    marginTop: '20px',
-                                    padding: '16px',
-                                    background: 'rgba(254, 107, 0,0.1)',
-                                    border: '1px solid rgba(254, 107, 0,0.3)',
-                                    borderRadius: '12px'
-                                }}>
-                                    <div style={{ fontWeight: 600, marginBottom: '8px', color: '#ffa366' }}>
-                                        ✅ Print Server Aktif
-                                    </div>
-                                    <div style={{ fontSize: '13px', color: '#9ca3af' }}>
-                                        Device lain bisa mengirim print job ke alamat ini:
-                                    </div>
-                                    <div style={{
-                                        marginTop: '8px',
-                                        padding: '10px 14px',
-                                        background: 'rgba(0,0,0,0.3)',
-                                        borderRadius: '8px',
-                                        fontFamily: 'monospace',
-                                        fontSize: '16px',
-                                        fontWeight: 'bold',
-                                        color: '#ffa366',
-                                        letterSpacing: '0.5px'
-                                    }}>
-                                        http://{localIp || '?.?.?.?'}:5050
-                                    </div>
-                                    <div style={{ marginTop: '8px', fontSize: '12px', color: '#6b7280' }}>
-                                        Pastikan kedua device terhubung di jaringan WiFi/LAN yang sama
-                                    </div>
-                                    <div style={{ marginTop: '12px', fontSize: '13px', color: '#9ca3af' }}>
-                                        Loket dari HP staf (link ini berisi kunci LAN, jangan disebar):
-                                    </div>
-                                    <div style={{ marginTop: '6px', padding: '10px 14px', background: 'rgba(0,0,0,0.3)', borderRadius: '8px', fontFamily: 'monospace', fontSize: '14px', color: '#ffa366', userSelect: 'all', wordBreak: 'break-all' }}>
-                                        http://{localIp || '?.?.?.?'}:5050/?k={lanKey}#/loket
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Print Client Config — shown when this device is Print Client */}
-                            {config.printClientEnabled && (
-                                <div style={{
-                                    marginTop: '20px',
-                                    padding: '16px',
-                                    background: 'rgba(245,158,11,0.1)',
-                                    border: '1px solid rgba(245,158,11,0.3)',
-                                    borderRadius: '12px'
-                                }}>
-                                    <label style={{ display: 'block', fontSize: '13px', color: '#fbbf24', marginBottom: '8px', fontWeight: 600 }}>
-                                        Print Server URL
-                                    </label>
-                                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                                        <input
-                                            type="text"
-                                            value={config.printServerUrl || ''}
-                                            onChange={(e) => updateConfig({ printServerUrl: e.target.value })}
-                                            placeholder="http://192.168.1.100:5050"
-                                            style={{
-                                                flex: 1,
-                                                maxWidth: '350px',
-                                                padding: '10px 14px',
-                                                fontSize: '14px',
-                                                borderRadius: '8px',
-                                                border: '1px solid var(--color-border)',
-                                                background: 'var(--color-bg-tertiary)',
-                                                color: 'white',
-                                                fontFamily: 'monospace'
-                                            }}
-                                        />
-                                        <button
-                                            className={styles.addButton}
-                                            onClick={async () => {
-                                                try {
-                                                    const result = await window.api.printer.checkPrintServer(config.printServerUrl)
-                                                    if (result.success && result.data?.online) {
-                                                        alert(`✅ Print Server Online!\n\nPrinter: ${result.data.printerName}\nDevice: ${result.data.deviceName}\nAntrian: ${result.data.queueLength} job`)
-                                                    } else {
-                                                        alert(`❌ Gagal terhubung ke Print Server\n\n${result.data?.error || result.error || 'Connection refused'}`)
-                                                    }
-                                                } catch (err: any) {
-                                                    alert(`❌ Error: ${err.message}`)
-                                                }
-                                            }}
-                                            style={{ whiteSpace: 'nowrap' }}
-                                        >
-                                            Tes Koneksi
-                                        </button>
-                                    </div>
-                                    <div style={{ marginTop: '10px', fontSize: '12px', color: '#6b7280' }}>
-                                        Masukkan URL Print Server (IP device yang terhubung ke printer). Pastikan kedua device terhubung di jaringan yang sama.
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                        
-                        {/* Print Queue State */}
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <h3>Active Print Queue</h3>
-                                <button
-                                    onClick={() => navigate('/loket')}
-                                    style={{ margin: '8px 0 12px', padding: '10px 18px', borderRadius: '8px', border: 'none', background: 'var(--clay-blue, #fe6b00)', color: 'white', fontWeight: 700, cursor: 'pointer' }}
-                                >
-                                    Buka Layar Loket Pengambilan
-                                </button>
-                                <button className={styles.addButton} onClick={fetchPrintData} disabled={isLoadingPrintData}>
-                                    Refresh
-                                </button>
-                            </div>
-                            
-                            <div className={styles.historyTable} style={{ marginTop: '15px' }}>
-                                <div className={styles.tableHeader}>
-                                    <span>Job ID</span>
-                                    <span>Device</span>
-                                    <span>Status</span>
-                                    <span>Copies</span>
-                                </div>
-                                {printQueue.length > 0 ? printQueue.map(job => (
-                                    <div key={job.id} className={styles.tableRow}>
-                                        <span className={styles.emailCell}>{job.id}</span>
-                                        <span className={styles.printCell} style={{ color: job.sourceDevice && job.sourceDevice !== 'Local' ? '#f59e0b' : '#9ca3af' }}>
-                                            {job.sourceDevice || 'Local'}
-                                        </span>
-                                        <span className={styles.galleryCell} style={{ color: job.status === 'PRINTING' ? '#fe6b00' : '#f59e0b', fontWeight: 'bold' }}>
-                                            {job.status === 'PRINTING' ? 'Printing...' : '⏳ Queued'}
-                                        </span>
-                                        <span className={styles.dateCell}>{job.copies} Pages</span>
-                                    </div>
-                                )) : (
-                                    <div className={styles.tableRow} style={{ justifyContent: 'center' }}>
-                                        <span style={{ gridColumn: '1 / -1', textAlign: 'center', opacity: 0.5 }}>No active print jobs</span>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Print History State */}
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Print History (Recent)</h3>
-                            
-                            <div className={styles.historyTable} style={{ marginTop: '15px', maxHeight: '300px', overflowY: 'auto' }}>
-                                <div className={styles.tableHeader}>
-                                    <span>Session / Time</span>
-                                    <span>Device</span>
-                                    <span>Status</span>
-                                    <span>Copies</span>
-                                </div>
-                                {printHistory.slice(0, 50).map(job => (
-                                    <div key={job.id} className={styles.tableRow}>
-                                        <span className={styles.emailCell}>
-                                            {new Date(job.createdAt).toLocaleTimeString()}
-                                        </span>
-                                        <span className={styles.printCell} style={{ color: job.sourceDevice && job.sourceDevice !== 'Local' ? '#f59e0b' : '#9ca3af' }}>
-                                            {job.sourceDevice || 'Local'}
-                                        </span>
-                                        <span className={styles.galleryCell} style={{ color: job.status === 'COMPLETED' ? '#10b981' : '#ef4444', fontWeight: 'bold' }}>
-                                            {job.status === 'COMPLETED' ? '✅ Done' : '❌ Failed'}
-                                        </span>
-                                        <span className={styles.dateCell}>{job.copies} Pages</span>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Queue Monitoring Tab */}
-                {activeTab === 'queue' && (
-                     <div className={styles.historyTab}>
-                         <div className={styles.historyHeader}>
-                             <h3>Offline Upload Queue Tracker</h3>
-                             <span className={styles.historyCount}>Pending Items: {cloudQueue.length}</span>
-                             <button
-                                 className={styles.addButton}
-                                 onClick={fetchCloudQueue}
-                                 disabled={isLoadingQueue}
-                             >
-                                 Refresh
-                             </button>
-                         </div>
-                         
-                         {isLoadingQueue ? (
-                             <div className={styles.loadingState}>
-                                 <div className={styles.spinner}></div>
-                                 <p>Loading Pending Offline Uploads...</p>
-                             </div>
-                         ) : cloudQueue.length > 0 ? (
-                            <div className={styles.historyTable}>
-                                <div className={styles.tableHeader}>
-                                    <span>Type</span>
-                                    <span>Destination (Session)</span>
-                                    <span>Status</span>
-                                    <span>Retries</span>
-                                </div>
-                                {cloudQueue.map((item) => (
-                                    <div key={item.id} className={styles.tableRow}>
-                                        <span className={styles.emailCell}>
-                                            {item.mimeType?.includes('video') ? 'Video' : item.mimeType?.includes('image/gif') ? 'GIF' : 'Photo'}
-                                        </span>
-                                        <span className={styles.printCell} style={{ fontSize: '13px' }}>
-                                            {item.destinationPath || <em style={{ opacity: 0.5 }}>Unknown</em>}
-                                        </span>
-                                        <span className={styles.galleryCell} style={{ color: '#f59e0b', fontWeight: 'bold' }}>
-                                            ⏳ Queued
-                                        </span>
-                                        <span className={styles.dateCell}>
-                                            {item.retryCount || 0} attempts
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-                         ) : (
-                             <div className={styles.emptyState} style={{ padding: '60px 20px' }}>
-                                 <p>No Pending Uploads</p>
-                                 <p>All photos and videos have been successfully synced to the cloud!</p>
-                             </div>
-                         )}
-                     </div>
-                 )}
-
-                {/* Queue Integration (Webhook) Tab */}
-                {activeTab === 'webhook' && (
-                    <div className={styles.timersTab}>
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Website Queue Integration</h3>
-                            <p>Hubungkan aplikasi photobooth dengan sistem antrean digital di website Sebooth</p>
-                            <div className={styles.timerToggle}>
-                                <label className={styles.toggleSwitch}>
-                                    <input
-                                        type="checkbox"
-                                        checked={config.queueEnabled || false}
-                                        onChange={(e) => updateConfig({ queueEnabled: e.target.checked })}
-                                    />
-                                    <span className={styles.toggleSlider}></span>
-                                </label>
-                                <span className={styles.toggleLabel}>
-                                    {config.queueEnabled ? '✅ Queue Mode Aktif' : 'Queue Mode Nonaktif'}
-                                </span>
-                            </div>
-                        </div>
-
-                        <div className={styles.timerCard}>
-                            <h3>API URL</h3>
-                            <p>Base URL website Sebooth</p>
-                            <input
-                                type="text"
-                                value={config.queueApiUrl || 'https://www.sebooth.in'}
-                                onChange={(e) => updateConfig({ queueApiUrl: e.target.value })}
-                                placeholder="https://www.sebooth.in"
-                                style={{
-                                    width: '100%',
-                                    padding: '10px 14px',
-                                    borderRadius: '8px',
-                                    border: '1px solid var(--color-border, #374151)',
-                                    background: 'var(--color-bg-secondary, #1f2937)',
-                                    color: 'var(--color-text-primary, #f9fafb)',
-                                    fontSize: '14px',
-                                    boxSizing: 'border-box'
-                                }}
-                            />
-                        </div>
-
-                        <div className={styles.timerCard}>
-                            <h3>Event ID</h3>
-                            <p>Pilih Event Antrean atau masukkan UUID secara manual</p>
-                            {eventsList.length > 0 && (
-                                <select
-                                    value={config.queueEventId || ''}
-                                    onChange={(e) => updateConfig({ queueEventId: e.target.value })}
-                                    style={{
-                                        width: '100%',
-                                        padding: '10px 14px',
-                                        borderRadius: '8px',
-                                        border: '1px solid var(--color-border, #374151)',
-                                        background: 'var(--color-bg-secondary, #1f2937)',
-                                        color: 'var(--color-text-primary, #f9fafb)',
-                                        fontSize: '14px',
-                                        boxSizing: 'border-box',
-                                        marginBottom: '10px'
-                                    }}
-                                >
-                                    <option value="">-- Pilih Event dari Cloud --</option>
-                                    {eventsList.map(evt => (
-                                        <option key={evt.id} value={evt.id}>
-                                            {evt.name} ({evt.booth_name})
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
-                            <input
-                                type="text"
-                                value={config.queueEventId || ''}
-                                onChange={(e) => updateConfig({ queueEventId: e.target.value })}
-                                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                                style={{
-                                    width: '100%',
-                                    padding: '10px 14px',
-                                    borderRadius: '8px',
-                                    border: '1px solid var(--color-border, #374151)',
-                                    background: 'var(--color-bg-secondary, #1f2937)',
-                                    color: 'var(--color-text-primary, #f9fafb)',
-                                    fontSize: '14px',
-                                    fontFamily: 'monospace',
-                                    boxSizing: 'border-box'
-                                }}
-                            />
-                        </div>
-
-                        {!GUARD_ENABLED && (
-                            <div className={styles.timerCard}>
-                                <h3>Webhook Secret</h3>
-                                <p>Shared secret untuk autentikasi webhook (harus sama dengan website)</p>
-                                <input
-                                    type="password"
-                                    value={config.queueWebhookSecret || ''}
-                                    onChange={(e) => updateConfig({ queueWebhookSecret: e.target.value })}
-                                    placeholder="QUEUE_WEBHOOK_SECRET dari Vercel"
-                                    style={{
-                                        width: '100%',
-                                        padding: '10px 14px',
-                                        borderRadius: '8px',
-                                        border: '1px solid var(--color-border, #374151)',
-                                        background: 'var(--color-bg-secondary, #1f2937)',
-                                        color: 'var(--color-text-primary, #f9fafb)',
-                                        fontSize: '14px',
-                                        boxSizing: 'border-box'
-                                    }}
-                                />
-                            </div>
-                        )}
-
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>ℹ️ Cara Kerja</h3>
-                            <div style={{ fontSize: '14px', lineHeight: '1.8', opacity: 0.8 }}>
-                                <p>1. Aktifkan Queue Mode dan isi Event ID dari website</p>
-                                <p>2. Landing page akan otomatis berubah menjadi Queue Display</p>
-                                <p>3. Ketika ada tiket yang dipanggil, layar menampilkan nomor antrean</p>
-                                <p>4. Operator menekan "Mulai Sesi" → QR Code ditampilkan → sesi foto dimulai</p>
-                                <p>5. Setelah sesi selesai, webhook otomatis dikirim dan antrean dilanjutkan</p>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Physical buttons tab: right-edge rail legend */}
-                {activeTab === 'button-indicator' && (
-                    <div className={styles.timersTab}>
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Panduan Tombol Fisik</h3>
-                            <p>Rail di tepi kanan layar menunjukkan fungsi tombol 1, 2, 3 di setiap halaman. Tombol 3 selalu berarti lanjut / OK. Tekanan ganda dari tombol yang memantul (bounce) otomatis diabaikan.</p>
-                            <div className={styles.timerToggle}>
-                                <label className={styles.toggleSwitch}>
-                                    <input
-                                        type="checkbox"
-                                        checked={config.buttonRailEnabled !== false}
-                                        onChange={(e) => updateConfig({ buttonRailEnabled: e.target.checked })}
-                                    />
-                                    <span className={styles.toggleSlider}></span>
-                                </label>
-                                <span className={styles.toggleLabel}>
-                                    {config.buttonRailEnabled !== false ? 'Rail tombol tampil' : 'Rail tombol disembunyikan'}
-                                </span>
-                            </div>
-                        </div>
-                        <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
-                            <h3>Maskot Asisten (mode layar sentuh)</h3>
-                            <p>Maskot di pojok kanan bawah bisa diketuk untuk tips sesuai halaman, memberi petunjuk saat halaman baru terbuka, dan menyapa kalau pelanggan diam ±10 detik. Kalau mati, maskot hanya hiasan dan pemandu transisi.</p>
-                            <div className={styles.timerToggle}>
-                                <label className={styles.toggleSwitch}>
-                                    <input
-                                        type="checkbox"
-                                        checked={!!config.mascotAssistant}
-                                        onChange={(e) => updateConfig({ mascotAssistant: e.target.checked })}
-                                    />
-                                    <span className={styles.toggleSlider}></span>
-                                </label>
-                                <span className={styles.toggleLabel}>
-                                    {config.mascotAssistant ? 'Maskot asisten aktif' : 'Maskot asisten mati'}
-                                </span>
-                            </div>
-                        </div>
-                        {[0, 1, 2].map((i) => {
-                            const positions = config.buttonRailPositions || [22, 50, 78]
-                            return (
-                                <div key={i} className={styles.timerCard}>
-                                    <h3>Posisi tombol {i + 1}</h3>
-                                    <p>Geser sampai label sejajar dengan tombol fisik di samping layar.</p>
-                                    <div className={styles.timerInput}>
-                                        <input
-                                            type="range"
-                                            min={5}
-                                            max={95}
-                                            value={positions[i]}
-                                            onChange={(e) => {
-                                                const next = [...positions] as [number, number, number]
-                                                next[i] = Number(e.target.value)
-                                                updateConfig({ buttonRailPositions: next })
-                                            }}
-                                        />
-                                        <span className={styles.timerValue}>{positions[i]}%</span>
-                                    </div>
-                                </div>
-                            )
-                        })}
-                    </div>
-                )}
-
-                {activeTab === 'event' && <EventSessionTab />}
-
-            </main >
+            </main>
 
             <ConfirmBackHomeModal
                 isOpen={isConfirmModalOpen}
@@ -3924,7 +2045,7 @@ function AdminDashboard(): JSX.Element {
                     onRevertToOriginal={handleRevertChromaKey}
                 />
             )}
-        </motion.div >
+        </motion.div>
     )
 }
 
