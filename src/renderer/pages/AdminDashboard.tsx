@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { useFrameStore, useAppConfig, useFilterStore, useSessionStore, useEventSessionStore } from '../stores'
+import { GUARD_ENABLED } from '@shared/guardPins' // guarded builds: merchant keys and queue secret live in Vercel env
 import { DEFAULT_VIEW_ZOOM, WIDE_VIEW_ZOOM, isWideView } from '@shared/viewZoom'
 import { AppConfig, ExposurePreset, FrameConfig, PhotoSlot, PrinterDevice, ChromaKeyConfig } from '@shared/types'
 import { CANON_ISO, CANON_SHUTTER, DEFAULT_EXPOSURE_PRESETS } from '@shared/canonExposure'
@@ -2266,7 +2267,7 @@ function AdminDashboard(): JSX.Element {
 
                         <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
                             <h3>Payment Gateway Provider</h3>
-                            <p>Pilih penyedia layanan payment gateway yang digunakan</p>
+                            <p>Pilih penyedia layanan payment gateway yang digunakan{GUARD_ENABLED ? '. Kuncinya diatur di server (Vercel).' : ''}</p>
                             <select
                                 value={config.paymentGateway || 'midtrans'}
                                 onChange={(e) => updateConfig({ paymentGateway: e.target.value as 'midtrans' | 'doku' })}
@@ -2278,7 +2279,7 @@ function AdminDashboard(): JSX.Element {
                             </select>
                         </div>
 
-                        {(!config.paymentGateway || config.paymentGateway === 'midtrans') && (
+                        {!GUARD_ENABLED && (!config.paymentGateway || config.paymentGateway === 'midtrans') && (
                             <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
                                 <h3>Midtrans API Keys</h3>
                                 <p>Enter your Midtrans Sandbox/Production keys</p>
@@ -2309,7 +2310,7 @@ function AdminDashboard(): JSX.Element {
                             </div>
                         )}
 
-                        {config.paymentGateway === 'doku' && (
+                        {!GUARD_ENABLED && config.paymentGateway === 'doku' && (
                             <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
                                 <h3>DOKU API Credentials</h3>
                                 <p>Enter your DOKU Sandbox/Production credentials</p>
@@ -3802,26 +3803,28 @@ function AdminDashboard(): JSX.Element {
                             />
                         </div>
 
-                        <div className={styles.timerCard}>
-                            <h3>Webhook Secret</h3>
-                            <p>Shared secret untuk autentikasi webhook (harus sama dengan website)</p>
-                            <input
-                                type="password"
-                                value={config.queueWebhookSecret || ''}
-                                onChange={(e) => updateConfig({ queueWebhookSecret: e.target.value })}
-                                placeholder="QUEUE_WEBHOOK_SECRET dari Vercel"
-                                style={{
-                                    width: '100%',
-                                    padding: '10px 14px',
-                                    borderRadius: '8px',
-                                    border: '1px solid var(--color-border, #374151)',
-                                    background: 'var(--color-bg-secondary, #1f2937)',
-                                    color: 'var(--color-text-primary, #f9fafb)',
-                                    fontSize: '14px',
-                                    boxSizing: 'border-box'
-                                }}
-                            />
-                        </div>
+                        {!GUARD_ENABLED && (
+                            <div className={styles.timerCard}>
+                                <h3>Webhook Secret</h3>
+                                <p>Shared secret untuk autentikasi webhook (harus sama dengan website)</p>
+                                <input
+                                    type="password"
+                                    value={config.queueWebhookSecret || ''}
+                                    onChange={(e) => updateConfig({ queueWebhookSecret: e.target.value })}
+                                    placeholder="QUEUE_WEBHOOK_SECRET dari Vercel"
+                                    style={{
+                                        width: '100%',
+                                        padding: '10px 14px',
+                                        borderRadius: '8px',
+                                        border: '1px solid var(--color-border, #374151)',
+                                        background: 'var(--color-bg-secondary, #1f2937)',
+                                        color: 'var(--color-text-primary, #f9fafb)',
+                                        fontSize: '14px',
+                                        boxSizing: 'border-box'
+                                    }}
+                                />
+                            </div>
+                        )}
 
                         <div className={styles.timerCard} style={{ gridColumn: '1 / -1' }}>
                             <h3>ℹ️ Cara Kerja</h3>
