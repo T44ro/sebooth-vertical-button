@@ -37,6 +37,11 @@ const installer = join(dist, name)
 const latest = join(dist, 'latest.yml')
 for (const f of [installer, latest]) if (!existsSync(f)) fail(`${f} not found. Run npm run build:win first.`)
 
+// The feed is public: never publish an installer that carries passwords or keys (see afterPack.cjs)
+for (const f of ['.env', 'resources/gcs-key.json']) {
+    if (existsSync(join(dist, 'win-unpacked', 'resources', f))) fail(`This build contains ${f}. Publish only a guarded build (test/booth-guard-pins).`)
+}
+
 const sha512 = await new Promise((ok, ko) => {
     const h = createHash('sha512')
     createReadStream(installer).on('data', (c) => h.update(c)).on('error', ko).on('end', () => ok(h.digest('base64')))

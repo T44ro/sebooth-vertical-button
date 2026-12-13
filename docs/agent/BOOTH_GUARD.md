@@ -32,7 +32,7 @@ Approval, lockdown, dan remote control untuk setiap instalasi Sebooth. Website (
 6. Desktop: isi `src/shared/guardPins.ts` (`SERVER_PUBLIC_KEY`, `OWNER_KEYS` = snippet tiap device, `RECOVERY_PUBLIC_KEYS`). Build + install.
 7. Setiap booth muncul `pending` di dashboard → Approve dengan passkey. Set PIN admin (tombol "PIN admin").
 8. Setelah semua booth jalan dengan build guard:
-   - hapus `.env` dan `gcs-key.json` dari `build.extraResources` (`package.json`) dan `copy-gcs-key.js` dari `prebuild:dist`;
+   - `.env` dan `gcs-key.json` otomatis tidak ikut installer guard (`scripts/afterPack.cjs`), dan `publish-release.mjs` menolak build yang masih membawanya;
    - kosongkan `dokuSecretKey`, `midtransServerKey`, `queueWebhookSecret` di Admin tiap booth (tidak dipakai lagi);
    - ganti `QUEUE_WEBHOOK_SECRET` di Vercel ke nilai acak baru (default lama `sebooth-queue-webhook-2026` tertanam di semua build lama), rotasi Gmail app password, DOKU secret, Midtrans server key, dan buat service account GCS baru — semua yang lama sudah pernah ikut di installer;
    - cabut izin tulis anon di tabel `sessions`/`media` Supabase.
