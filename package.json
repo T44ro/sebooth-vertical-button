@@ -1,6 +1,6 @@
 {
   "name": "sebooth",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "description": "High-end Photobooth Desktop Application",
   "main": "./out/main/index.js",
   "author": "Sebooth",
@@ -103,6 +103,14 @@
           "EdsImage.dll",
           "Canon.Eos.Framework.dll",
           "log4net.dll"
+        ]
+      },
+      {
+        "from": "src/main/lib/dnp/",
+        "to": "lib/dnp/",
+        "filter": [
+          "DnpStatus.exe",
+          "cspstat64.dll"
         ]
       }
     ],

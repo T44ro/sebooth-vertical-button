@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAppConfig } from '../../stores'
+import { Button, Choice, Row, StatusText, type Status } from '../Settings/Settings'
 
 type Shot = { processed: string | null; original: string; ms: number }
 
@@ -20,7 +21,7 @@ export function CameraTestPanel(): JSX.Element {
     const [evfUrl, setEvfUrl] = useState<string | null>(null)
     const [evfKey, setEvfKey] = useState(0)
     const [aspect, setAspect] = useState(16 / 9)
-    const [status, setStatus] = useState<string | null>(null)
+    const [status, setStatus] = useState<Status | null>(null)
     const [busy, setBusy] = useState(false)
     const [shot, setShot] = useState<Shot | null>(null)
     const [showOriginal, setShowOriginal] = useState(false)
@@ -49,7 +50,7 @@ export function CameraTestPanel(): JSX.Element {
         stopPreview()
         const run = runRef.current
         setPreviewOn(true)
-        setStatus('Menyalakan preview...')
+        setStatus({ tone: 'busy', text: 'Menyalakan preview...' })
         try {
             if (isDslr) {
                 const lv = await window.api.camera.isLiveViewActive().catch(() => null)
@@ -66,7 +67,7 @@ export function CameraTestPanel(): JSX.Element {
                 if (!url.success || !url.data) throw new Error('Live view kamera tidak tersedia.')
                 setEvfUrl(url.data)
                 evfTimer.current = setInterval(() => setEvfKey(k => k + 1), 150)
-                setStatus('Live view dari kamera (USB). Pilih capture card di atas untuk preview HDMI.')
+                setStatus({ tone: 'ok', text: 'Live view dari kamera (USB). Pilih capture card di Sumber gambar untuk preview HDMI.' })
                 return
             }
 
@@ -81,16 +82,16 @@ export function CameraTestPanel(): JSX.Element {
             streamRef.current = stream
             if (videoRef.current) videoRef.current.srcObject = stream
             const s = stream.getVideoTracks()[0]?.getSettings()
-            setStatus(`Preview: ${stream.getVideoTracks()[0]?.label || 'kamera'}${s?.width ? ` (${s.width}×${s.height})` : ''}`)
+            setStatus({ tone: 'ok', text: `Preview: ${stream.getVideoTracks()[0]?.label || 'kamera'}${s?.width ? ` (${s.width}×${s.height})` : ''}` })
         } catch (e) {
             if (run !== runRef.current) return
             const err = e as Error
             stopPreview()
-            setStatus(err.name === 'OverconstrainedError' || err.name === 'NotFoundError'
-                ? 'Capture card tidak ditemukan. Cek kabel USB-nya, lalu pilih ulang di atas.'
+            setStatus({ tone: 'error', text: err.name === 'OverconstrainedError' || err.name === 'NotFoundError'
+                ? 'Capture card tidak ditemukan. Cek kabel USB-nya, lalu pilih ulang di Sumber gambar.'
                 : err.name === 'NotReadableError'
                     ? 'Capture card sedang dipakai aplikasi lain.'
-                    : err.message || 'Preview gagal.')
+                    : err.message || 'Preview gagal.' })
         }
     }
 
@@ -107,7 +108,7 @@ export function CameraTestPanel(): JSX.Element {
 
     const testCapture = async () => {
         setBusy(true)
-        setStatus('Jepret...')
+        setStatus({ tone: 'busy', text: 'Menjepret...' })
         const t0 = performance.now()
         try {
             let original: string
@@ -136,18 +137,13 @@ export function CameraTestPanel(): JSX.Element {
             setShowOriginal(false)
             setStatus(null)
         } catch (e) {
-            setStatus((e as Error).message)
+            setStatus({ tone: 'error', text: `Gagal: ${(e as Error).message}` })
         }
         setBusy(false)
     }
 
-    const btn = (bg: string, disabled = false): React.CSSProperties => ({
-        padding: '10px 18px', borderRadius: '8px', border: 'none', fontWeight: 'bold', fontSize: '14px',
-        color: 'white', background: disabled ? '#4b5563' : bg, cursor: disabled ? 'not-allowed' : 'pointer'
-    })
     const box: React.CSSProperties = {
-        position: 'relative', background: '#000', borderRadius: '8px', overflow: 'hidden',
-        border: '1px solid var(--color-border)', containerType: 'size'
+        position: 'relative', background: '#000', borderRadius: '6px', overflow: 'hidden', containerType: 'size'
     }
     // Same orientation as the kiosk: rotated by the camera tilt, mirrored.
     const mediaStyle: React.CSSProperties = sideways
@@ -157,21 +153,14 @@ export function CameraTestPanel(): JSX.Element {
     const shownShot = shot && (showOriginal || !shot.processed ? shot.original : shot.processed)
 
     return (
-        <div style={{ marginTop: '20px', paddingTop: '15px', borderTop: '1px dashed var(--color-border)' }}>
-            <h4 style={{ fontSize: '14px', marginBottom: '6px' }}>Tes kamera</h4>
-            <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', margin: '0 0 12px' }}>
-                Cek preview capture card dan hasil jepretan tanpa mulai sesi. Hasil tes ditampilkan seperti di strip.
-            </p>
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' }}>
-                {previewOn
-                    ? <button onClick={stopPreview} style={btn('#f59e0b')}>Stop preview</button>
-                    : <button onClick={startPreview} style={btn('#10b981')}>Mulai preview</button>}
-                <button onClick={testCapture} disabled={busy} style={btn('#dc2626', busy)}>{busy ? 'Menjepret...' : 'Test capture'}</button>
-            </div>
-            {status && <p style={{ fontSize: '13px', color: '#d4d4d8', margin: '0 0 12px' }}>{status}</p>}
-            <div style={{ display: 'grid', gridTemplateColumns: shot ? '1fr 1fr' : 'minmax(0, 520px)', gap: '14px', alignItems: 'start' }}>
-                <div>
-                    <div style={{ fontSize: '12px', color: '#9ca3af', marginBottom: '6px' }}>Live preview</div>
+        <>
+            <Row title={previewOn ? 'Preview menyala' : 'Preview mati'} note="Live view dan foto tampil tegak dan di-mirror seperti di layar booth.">
+                <Button onClick={previewOn ? stopPreview : startPreview}>{previewOn ? 'Matikan preview' : 'Nyalakan preview'}</Button>
+                <Button kind="main" onClick={testCapture} disabled={busy}>{busy ? 'Menjepret...' : 'Tes jepret'}</Button>
+            </Row>
+            {status && <StatusText tone={status.tone}>{status.text}</StatusText>}
+            <div style={{ display: 'grid', gridTemplateColumns: shot ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 560px)', gap: '12px', alignItems: 'start', marginTop: '12px' }}>
+                <figure style={{ margin: 0 }}>
                     <div style={{ ...box, aspectRatio: String(shownAspect), width: `min(100%, calc(60vh * ${shownAspect}))` }}>
                         <video
                             ref={videoRef}
@@ -185,41 +174,31 @@ export function CameraTestPanel(): JSX.Element {
                             style={{ ...mediaStyle, display: evfUrl ? 'none' : 'block' }}
                         />
                         {evfUrl && <img src={`${evfUrl}?t=${evfKey}`} alt="" style={mediaStyle} />}
-                        {!previewOn && (
-                            <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: '#6b7280', fontSize: '13px' }}>
-                                Preview mati
-                            </div>
-                        )}
                     </div>
-                </div>
+                    <figcaption style={{ marginTop: '6px', fontSize: '13px', color: 'var(--color-text-secondary)' }}>Live view</figcaption>
+                </figure>
                 {shot && (
-                    <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px' }}>
-                            <span style={{ fontSize: '12px', color: '#9ca3af' }}>
-                                Hasil tes · {(shot.ms / 1000).toFixed(1)} dtk{shotSize && ` · ${shotSize}`}
-                            </span>
-                            {shot.processed && (
-                                <div style={{ display: 'flex', gap: '4px' }}>
-                                    {[false, true].map(orig => (
-                                        <button
-                                            key={String(orig)}
-                                            onClick={() => setShowOriginal(orig)}
-                                            style={{ padding: '4px 10px', borderRadius: '6px', border: 'none', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer', color: 'white', background: showOriginal === orig ? '#fe6b00' : '#374151' }}
-                                        >
-                                            {orig ? 'Asli' : 'Seperti di strip'}
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
+                    <figure style={{ margin: 0 }}>
                         <img
                             src={shownShot || ''}
-                            alt="Hasil test capture"
-                            style={{ display: 'block', maxWidth: '100%', maxHeight: '60vh', borderRadius: '8px', border: '1px solid var(--color-border)', background: '#000' }}
+                            alt="Hasil tes jepret"
+                            style={{ display: 'block', maxWidth: '100%', maxHeight: '60vh', borderRadius: '6px', background: '#000' }}
                         />
-                    </div>
+                        <figcaption style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginTop: '6px', fontSize: '13px', color: 'var(--color-text-secondary)' }}>
+                            <span>Hasil tes · {(shot.ms / 1000).toFixed(1)} dtk{shotSize && ` · ${shotSize}`}</span>
+                            {shot.processed && (
+                                <Choice
+                                    label="Tampilan hasil tes"
+                                    look="bar"
+                                    value={showOriginal ? 'original' : 'strip'}
+                                    options={[{ value: 'strip', label: 'Seperti di strip' }, { value: 'original', label: 'Asli' }]}
+                                    onChange={(v) => setShowOriginal(v === 'original')}
+                                />
+                            )}
+                        </figcaption>
+                    </figure>
                 )}
             </div>
-        </div>
+        </>
     )
 }

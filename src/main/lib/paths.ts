@@ -5,7 +5,7 @@
  * production (packaged with electron-builder).
  */
 import { app } from 'electron'
-import { join, basename } from 'path'
+import { join, basename, sep } from 'path'
 import { existsSync } from 'fs'
 
 /**
@@ -15,6 +15,8 @@ import { existsSync } from 'fs'
  */
 export function getFFmpegPath(): string {
     if (app.isPackaged) {
+        // extraResources copies <project>/resources/ to <app>/resources/resources/, so the binary is in resources/resources/bin.
+        // The old resources/bin path never existed: GIF and live photo silently failed in installed apps.
         const prodPath = join(getAppResourcesPath(), 'bin', 'ffmpeg.exe')
         if (existsSync(prodPath)) {
             console.log(`[Paths] FFmpeg (production): ${prodPath}`)
@@ -27,8 +29,10 @@ export function getFFmpegPath(): string {
     try {
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg')
-        console.log(`[Paths] FFmpeg (dev): ${ffmpegInstaller.path}`)
-        return ffmpegInstaller.path
+        // Inside an installed app the module reports a path in app.asar, which cannot be executed
+        const ffmpegPath = ffmpegInstaller.path.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`)
+        console.log(`[Paths] FFmpeg (dev): ${ffmpegPath}`)
+        return ffmpegPath
     } catch {
         console.error('[Paths] Failed to resolve ffmpeg path')
         return 'ffmpeg' // fallback to system PATH

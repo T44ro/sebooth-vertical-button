@@ -35,12 +35,21 @@ async function applyDigitalZoom(imagePath: string): Promise<void> {
     }
 }
 
-// Use GPhoto (Lightweight) in production, Mock in development
-const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
+// Start with the camera mode saved in Admin. The renderer used to pick it only after it loaded, so the
+// homepage first listed the "Canon 60D" placeholder of GPhotoCamera and an EOS RP was not found at boot.
+function bootHandler(): CameraHandler {
+    try {
+        const mode = configService.getConfig().cameraMode
+        if (mode === 'edsdk') return new CanonEDSDKCamera()
+        if (mode === 'ptp') return new DigiCamHTTPCamera()
+        if (mode === 'dslr') return new GPhotoCamera()
+    } catch (e) {
+        console.warn('[Camera IPC] Could not read camera mode, starting with the mock camera:', (e as Error).message)
+    }
+    return new MockCamera()
+}
 
-let cameraHandler: CameraHandler = isDev
-    ? new MockCamera()
-    : new GPhotoCamera()
+let cameraHandler: CameraHandler = bootHandler()
 
 let isCapturingActive = false
 
@@ -50,6 +59,34 @@ let isCapturingActive = false
 /** For the Booth Guard heartbeat; never throws. */
 export function cameraConnected(): boolean {
     try { return cameraHandler.isConnected() } catch { return false }
+}
+
+/** Booth Guard `camera_settings`: set ISO/shutter on a connected Canon through the running helper. Never throws. */
+export async function applyCameraExposure(iso: string, shutter: string): Promise<boolean> {
+    try {
+        if (!(cameraHandler instanceof CanonEDSDKCamera) || !cameraHandler.isConnected()) return false
+        const a = await cameraHandler.setProperty('iso', iso)
+        const b = await cameraHandler.setProperty('shutterspeed', shutter)
+        return a && b
+    } catch { return false }
+}
+
+/** Booth Guard `test_capture`: one photo for the owner to check exposure, as a small upright JPEG. Never throws. */
+export async function testCaptureJpeg(): Promise<{ jpeg?: Buffer; error?: string }> {
+    if (isCapturingActive) return { error: 'a capture is in progress' }
+    if (!cameraConnected()) return { error: 'camera not connected' }
+    isCapturingActive = true
+    try {
+        const outputPath = join(getTempPath(), `guard_test_${Date.now()}.jpg`)
+        const result = await cameraHandler.capture(outputPath)
+        if (!result.success || !result.imagePath) return { error: result.error || 'capture failed' }
+        const jpeg = await sharp(result.imagePath).rotate().resize({ width: 1600, height: 1600, fit: 'inside' }).jpeg({ quality: 80 }).toBuffer()
+        return { jpeg }
+    } catch (e) {
+        return { error: (e as Error).message }
+    } finally {
+        isCapturingActive = false
+    }
 }
 
 export function setCameraHandler(handler: CameraHandler): void {

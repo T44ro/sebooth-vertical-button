@@ -9,8 +9,30 @@ import { AmbientArt, DEFAULT_AMBIENT_ART } from '../components/brand/AmbientArt'
 import { useButtonHints, useInputMode } from '../components/ButtonRail/ButtonRail'
 import { useElementSize } from '../lib/useElementHeight'
 import { isWideView, toggleViewZoom } from '@shared/viewZoom'
+import kamera from '../assets/landing/kamera.webp'
+import kameraLids from '../assets/landing/kamera-lids.webp'
+import strip from '../assets/landing/strip.webp'
+import stripLids from '../assets/landing/strip-lids.webp'
+import film from '../assets/landing/film.webp'
+import filmLids from '../assets/landing/film-lids.webp'
 
+/** The booth's own crew, all wearing the logo's eyes. Drawn by scripts/draw-landing-art.py: three tracings side by side + closed eyelids. */
+const CREW = [['film', film, filmLids], ['kamera', kamera, kameraLids], ['strip', strip, stripLids]] as const
 
+function Crew(): JSX.Element {
+    return (
+        <>
+            {CREW.map(([name, cels, lids]) => (
+                <div key={name} className={`${styles.crew} ${styles[name]}`} aria-hidden="true">
+                    <div className={styles.act}>
+                        <div className={styles.cels}><img src={cels} alt="" draggable={false} /></div>
+                        <img className={styles.lids} src={lids} alt="" draggable={false} />
+                    </div>
+                </div>
+            ))}
+        </>
+    )
+}
 
 // Canon kEdsPropID_Aspect values: zoom in = 1.6x crop, zoom out = full frame (wide).
 const ASPECT = { in: '13', out: '0' } as const
@@ -33,7 +55,6 @@ function Landing(): JSX.Element {
     const isPortrait = config.appOrientation === 'portrait'
     const customBg = isPortrait ? config.customBgPortrait : config.customBgLandscape
     const customBgType = isPortrait ? config.customBgPortraitType : config.customBgLandscapeType
-    const hasCustomBg = !!customBg
 
     const [showAdminModal, setShowAdminModal] = useState(false)
     const [adminPassword, setAdminPassword] = useState('')
@@ -77,12 +98,16 @@ function Landing(): JSX.Element {
     // Admin default (homeLiveCamEnabled, on unless turned off); the navbar toggle overrides it until config changes
     const homeLiveCam = config.homeLiveCamEnabled !== false
     const [liveCameraEnabled, setLiveCameraEnabled] = useState(homeLiveCam)
+    const showCustomBg = !liveCameraEnabled && !!customBg
     useEffect(() => { setLiveCameraEnabled(homeLiveCam) }, [homeLiveCam])
     const [isCameraLoading, setIsCameraLoading] = useState(false)
-    // Live preview card (bottom-left): camera's own aspect, fitted into the free area under the hero
+    // Live preview: camera's own aspect, fitted into the free area under the hero
     const liveAreaRef = useRef<HTMLDivElement>(null)
     const liveArea = useElementSize(liveAreaRef)
     const [camAspect, setCamAspect] = useState(16 / 9)
+    const rotation = config.cameraRotation || 0
+    const sideways = rotation === 90 || rotation === 270
+    const aspect = sideways ? 1 / camAspect : camAspect // upright picture
 
     // Check if video exists (simple check via extension or just try loading)
     useEffect(() => {
@@ -347,14 +372,14 @@ function Landing(): JSX.Element {
 
     return (
         <motion.div
-            className={`${styles.container} ${liveCameraEnabled ? styles.hasLiveCam : ''} ${tapToStart ? styles.tapToStart : ''} ${!liveCameraEnabled && hasCustomBg ? styles.hasCustomBg : ''}`}
+            className={`${styles.container} ${liveCameraEnabled ? styles.hasLiveCam : ''} ${aspect < 1 ? styles.tall : ''} ${tapToStart ? styles.tapToStart : ''} ${showCustomBg ? styles.hasCustomBg : ''}`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
         >
 
-            {/* ── CUSTOM BACKGROUND (IMAGE OR VIDEO) ── */}
-            {!liveCameraEnabled && hasCustomBg && (
+            {/* ── BACKDROP: the drawn booth curtain, or the operator's own image / video ── */}
+            {!showCustomBg ? <div className={styles.curtain} /> : (
                 customBgType === 'video' ? (
                     <video
                         src={formatFilePath(customBg)}
@@ -375,20 +400,17 @@ function Landing(): JSX.Element {
 
             {/* ── ABSTRACT ANIMATION: backdrop, or a translucent overlay above camera / custom background ── */}
             <div className={styles.artLayer}>
-                <AmbientArt settings={art} overCamera={!liveCameraEnabled && hasCustomBg} />
+                <AmbientArt settings={art} overCamera={showCustomBg} />
             </div>
 
             {/* ── TOP NAV ── */}
             <header className={styles.navbar}>
-                {/* Left side: Logo + Live Camera Toggle */}
+                {/* Left side: live camera on/off, view */}
                 <div className={styles.navLeft}>
-                    {/* Logo */}
-
-                    {/* Live Camera Toggle Button */}
                     <button
-                        className={`${styles.liveCameraToggle} ${liveCameraEnabled ? styles.active : ''}`}
+                        className={`${styles.navBtn} ${styles.navIcon}`}
                         onClick={() => setLiveCameraEnabled(v => !v)}
-                        title={liveCameraEnabled ? 'Turn off camera' : 'Turn on camera'}
+                        aria-label={liveCameraEnabled ? 'Matikan kamera' : 'Nyalakan kamera'}
                     >
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                             <path d="M23 7l-7 5 7 5V7z" />
@@ -398,7 +420,7 @@ function Landing(): JSX.Element {
                     </button>
 
                     {liveCameraEnabled && (
-                        <button className={styles.viewToggle} onClick={toggleView} aria-label={wideView ? 'Ganti ke default view' : 'Ganti ke wide view'}>
+                        <button className={styles.navBtn} onClick={toggleView} aria-label={wideView ? 'Ganti ke default view' : 'Ganti ke wide view'}>
                             <span className={styles.zoomKey}>2</span>
                             {wideView ? 'Wide view' : 'Default view'}
                         </button>
@@ -410,12 +432,15 @@ function Landing(): JSX.Element {
                     {/* Camera Picker */}
                     <div className={styles.cameraPicker}>
                         <button
-                            className={styles.cameraPickerBtn}
+                            className={styles.navBtn}
+                            aria-expanded={showCameraMenu}
                             onClick={() => setShowCameraMenu(v => !v)}
                         >
                             <span className={`${styles.statusDot} ${isConnected ? styles.connected : ''}`} />
-                            <span>{selectedCamera?.name ?? 'Select Camera'}</span>
-                            <span className={styles.chevron}>{showCameraMenu ? '▲' : '▼'}</span>
+                            <span className={styles.cameraName}>{selectedCamera?.name ?? 'Pilih kamera'}</span>
+                            <svg className={styles.chevron} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M5 9l7 7 7-7" />
+                            </svg>
                         </button>
 
                         <AnimatePresence>
@@ -428,7 +453,7 @@ function Landing(): JSX.Element {
                                     transition={{ duration: 0.15 }}
                                 >
                                     {cameras.length === 0 && (
-                                        <div className={styles.dropdownEmpty}>No cameras found</div>
+                                        <div className={styles.dropdownEmpty}>Kamera tidak ditemukan</div>
                                     )}
                                     {cameras.map(cam => (
                                         <button
@@ -444,24 +469,25 @@ function Landing(): JSX.Element {
                         </AnimatePresence>
                     </div>
 
-                    {/* Admin trigger gear icon */}
-                    <div
-                        className={styles.adminTrigger}
+                    <button
+                        className={`${styles.navBtn} ${styles.navIcon}`}
                         onClick={() => {
                             setShowAdminModal(true)
                             setPinSequence('')
                             setPasswordError(false)
                         }}
-                        title="Admin"
+                        aria-label="Admin"
                     >
-                        <div className={styles.adminProgress} style={{ width: `${holdProgress}%` }} />
-                        <svg className={styles.adminGear} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                             <circle cx="12" cy="12" r="3" />
                             <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
                         </svg>
-                    </div>
+                    </button>
                 </div>
             </header>
+
+            {/* ── CREW on the stage floor while there is no live picture to gather around ── */}
+            {!liveCameraEnabled && !showCustomBg && <div className={styles.floor}><Crew /></div>}
 
             {/* ── HERO: animated wordmark + call to action ── */}
             <section className={styles.hero}>
@@ -490,44 +516,46 @@ function Landing(): JSX.Element {
                 )}
             </section>
 
-            {/* ── LIVE PREVIEW: clean card in the bottom-left, camera aspect kept, nothing drawn over it ── */}
+            {/* ── LIVE PREVIEW: the camera in a lamp mirror (its aspect kept), the crew leaning in at the edges ── */}
             {liveCameraEnabled && (
-                <div ref={liveAreaRef} className={styles.liveArea}>
+                <div ref={liveAreaRef} className={styles.liveArea} style={{ '--aspect': aspect } as React.CSSProperties}>
                     {(() => {
-                        const rotation = config.cameraRotation || 0
-                        const sideways = rotation === 90 || rotation === 270
-                        const aspect = sideways ? 1 / camAspect : camAspect // upright picture
                         const fitsHeight = liveArea.width / Math.max(1, liveArea.height) > aspect
                         const cardW = fitsHeight ? liveArea.height * aspect : liveArea.width
                         const cardH = fitsHeight ? liveArea.height : liveArea.width / aspect
                         const zoom = config.digitalZoom && config.digitalZoom > 1 ? ` scale(${config.digitalZoom})` : ''
                         return (
                             <div
-                                className={`${styles.liveCard} ${tapToStart ? styles.tapStart : ''}`}
+                                className={`${styles.booth} ${tapToStart ? styles.tapStart : ''}`}
                                 style={{ width: cardW, height: cardH }}
                                 onClick={tapToStart && !isLoading ? handleStart : undefined}
                             >
-                                {tapToStart && <SeboothLogo theme="royal" className={styles.tapLogo} />}
-                                {tapToStart && (isLoading
-                                    ? <SeboothLogo variant="mini" className={styles.tapLoader} label="Memuat" />
-                                    : <span className={styles.tapHint}>Ketuk di sini untuk mulai sesi</span>)}
-                                <video
-                                    ref={videoRef}
-                                    className={styles.liveVideo}
-                                    autoPlay
-                                    muted
-                                    playsInline
-                                    onLoadedMetadata={(e) => {
-                                        const v = e.currentTarget
-                                        if (v.videoWidth && v.videoHeight) setCamAspect(v.videoWidth / v.videoHeight)
-                                    }}
-                                    style={{
-                                        // sideways: the raw frame is laid out unrotated (swapped size), then turned upright
-                                        width: sideways ? cardH : cardW,
-                                        height: sideways ? cardW : cardH,
-                                        transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(-1)${zoom}`
-                                    }}
-                                />
+                                <div className={styles.liveCard}>
+                                    {tapToStart && <SeboothLogo theme="royal" className={styles.tapLogo} />}
+                                    {tapToStart && (isLoading
+                                        ? <SeboothLogo variant="mini" className={styles.tapLoader} label="Memuat" />
+                                        : <span className={styles.tapHint}>Ketuk di sini untuk mulai sesi</span>)}
+                                    <video
+                                        ref={videoRef}
+                                        className={styles.liveVideo}
+                                        autoPlay
+                                        muted
+                                        playsInline
+                                        onLoadedMetadata={(e) => {
+                                            const v = e.currentTarget
+                                            if (v.videoWidth && v.videoHeight) setCamAspect(v.videoWidth / v.videoHeight)
+                                        }}
+                                        style={{
+                                            // sideways: the raw frame is laid out unrotated (swapped size), then turned upright
+                                            width: sideways ? cardH : cardW,
+                                            height: sideways ? cardW : cardH,
+                                            transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(-1)${zoom}`
+                                        }}
+                                    />
+                                </div>
+                                <div className={styles.lamps} />
+                                <div className={`${styles.lamps} ${styles.lampsAlt}`} />
+                                <Crew />
                             </div>
                         )
                     })()}

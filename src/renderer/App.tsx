@@ -1,7 +1,8 @@
 import { Routes, Route, useLocation } from 'react-router-dom'
 import { AnimatePresence } from 'framer-motion'
 import { useEffect } from 'react'
-import { useAppConfig } from './stores'
+import { useAppConfig, useFrameStore } from './stores'
+import type { FrameConfig } from '@shared/types'
 import Landing from './pages/Landing'
 import AdminDashboard from './pages/AdminDashboard'
 import FrameSelection from './pages/FrameSelection'
@@ -40,6 +41,16 @@ function App(): JSX.Element {
     useEffect(() => {
         document.body.classList.toggle('kiosk-art-on', showArt)
     }, [showArt])
+
+    // Owner installed a frame from the website (main/guard/frames.ts): add or replace it by id
+    useEffect(() => (window as any).api?.guard ? window.api.guard.onInstallFrame(({ reqId, frame }: { reqId: string; frame: FrameConfig }) => {
+        try {
+            useFrameStore.setState(s => ({ frames: [...s.frames.filter(f => f.id !== frame.id), frame] }))
+            window.api.guard.frameInstalled(reqId, true)
+        } catch {
+            window.api.guard.frameInstalled(reqId, false)
+        }
+    }) : undefined, []) // remote browser on :5050 has no window.api
 
     useEffect(() => {
         const orientationClass = config.appOrientation === 'portrait' ? 'app-portrait' : 'app-landscape'
@@ -85,7 +96,7 @@ function App(): JSX.Element {
                     {/* Touch booth pages (not the homepage, which has its own animation) get the lively stage */}
                     <CartoonBackdrop
                         lively={config.appOrientation !== 'portrait' && location.pathname !== '/'}
-                        mascot={!assistantOn && !(config.appOrientation === 'portrait' && PORTRAIT_BUSY_ROUTES.includes(location.pathname))}
+                        mascot={!assistantOn && location.pathname !== '/' && !(config.appOrientation === 'portrait' && PORTRAIT_BUSY_ROUTES.includes(location.pathname))}
                     />
                 </div>
             )}

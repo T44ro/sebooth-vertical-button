@@ -5,12 +5,15 @@ import { hostname } from 'os'
 import {
     GUARD_API_BASE, GUARD_APPROVE_URL, GUARD_ENABLED, OFFLINE_LEASE_MS, OWNER_KEYS, RECOVERY_PUBLIC_KEYS, SERVER_PUBLIC_KEY
 } from '@shared/guardPins'
-import { canonicalJSON, parseBoothCommand, signDeviceRequest, verifyOwnerAssertion, verifyServerResponse, type OwnerAssertion } from './protocol'
+import { canonicalJSON, parseBoothCommand, sessionGrantFrom, signDeviceRequest, verifyOwnerAssertion, verifyServerResponse, type OwnerAssertion, type SessionGrant } from './protocol'
 import { atomicWrite, guardDir, loadIdentity, saveIdentity, wipeIdentity, type Identity } from './identity'
-import { sessionsToday, setGuardLocked } from './runtime'
+import { localDay, sessionsToday, setGuardLocked } from './runtime'
 import { configService } from '../services/ConfigService'
-import { cameraConnected } from '../ipc/camera.ipc'
+import { applyCameraExposure, cameraConnected, testCaptureJpeg } from '../ipc/camera.ipc'
+import { CANON_ISO, CANON_SHUTTER, DEFAULT_EXPOSURE_PRESETS } from '@shared/canonExposure'
 import { runRemoteUpdate, updateState } from './updater'
+import { getPrinterPaper } from '../services/PrinterPaperService'
+import { installFrame, registerFrameInstallIpc } from './frames'
 import { createPublicKey, sign, verify } from 'crypto'
 
 // Booth Guard state machine (see docs/agent/BOOTH_GUARD.md):
@@ -34,6 +37,7 @@ interface GuardState {
     maxSeenTime: number
     usedCommandIds: string[]
     pendingAcks: { id: string; result: string }[]
+    sessionGrants?: SessionGrant[] // owner browser keys allowed to sign everyday commands (see protocol.ts)
 }
 
 export interface GuardView {
@@ -197,10 +201,15 @@ async function heartbeat(): Promise<void> {
             guardState: state.mode,
             uptimeMin: Math.round(process.uptime() / 60),
             sessionsToday: sessionsToday(),
+            day: localDay(), // booth's own date: key for the daily history on the server
             cameraReady: cameraConnected(),
             cameraMode: cfg.cameraMode,
             printerReady: !!cfg.printerEnabled && !!cfg.printerName,
             printerName: cfg.printerName || null,
+            exposure: exposureStatus(cfg),
+            frameInstall: lastFrameInstall, // { frameId, result, at } of the last owner install_frame
+            testPhoto: lastTestPhoto, // { at, ok, error } of the last owner test capture
+            paper: getPrinterPaper(), // { remaining, status, at } from DNP printers, else null
             update: updateState()
         }
     })
@@ -230,10 +239,56 @@ async function heartbeat(): Promise<void> {
 
 // ── owner commands ──
 
+function exposureStatus(cfg: ReturnType<typeof configService.getConfig>) {
+    const preset = cfg.exposurePreset ?? 'manual'
+    const presets = cfg.exposurePresets ?? DEFAULT_EXPOSURE_PRESETS
+    return { preset, indoor: presets.indoor, outdoor: presets.outdoor, lastApplied: lastExposure }
+}
+let lastFrameInstall: { frameId: string; result: string; at: number } | null = null
+let lastTestPhoto: { at: number; ok: boolean; error?: string } | null = null
+
+/** Take one photo and send it to the website (owner checks ISO/shutter there). Runs after the ack, never blocks the heartbeat. */
+async function testCapture(): Promise<void> {
+    const shot = await testCaptureJpeg()
+    let error = shot.error
+    if (shot.jpeg) {
+        const cfg = configService.getConfig()
+        const res = await guardRequest('/api/booth/test-photo', {
+            image: shot.jpeg.toString('base64'),
+            exposure: { preset: cfg.exposurePreset ?? 'manual', lastApplied: lastExposure }
+        })
+        if (!res?.success) error = res?.error || 'upload failed'
+    }
+    lastTestPhoto = { at: Date.now(), ok: !error, ...(error ? { error: error.slice(0, 120) } : {}) }
+}
+let lastExposure: { iso: string; shutter: string; ok: boolean; at: number } | null = null
+
+/** ISO + shutter from the owner. Saved into the indoor/outdoor preset (applied on every connect) and set live on Canon. */
+async function cameraSettings(params: Record<string, unknown>): Promise<string> {
+    const { iso, shutter, preset } = params as { iso?: unknown; shutter?: unknown; preset?: unknown }
+    if (typeof iso !== 'string' || !(iso in CANON_ISO)) return 'rejected: bad iso'
+    if (typeof shutter !== 'string' || !(shutter in CANON_SHUTTER)) return 'rejected: bad shutter'
+    if (preset !== 'indoor' && preset !== 'outdoor' && preset !== 'manual') return 'rejected: bad preset'
+    if (preset !== 'manual') {
+        const cfg = configService.getConfig()
+        configService.updateConfig({
+            exposurePreset: preset,
+            exposurePresets: { ...DEFAULT_EXPOSURE_PRESETS, ...cfg.exposurePresets, [preset]: { iso, shutter } }
+        })
+    }
+    const ok = await applyCameraExposure(iso, shutter)
+    lastExposure = { iso, shutter, ok, at: Date.now() }
+    return ok ? 'ok' : preset === 'manual' ? 'failed: camera offline or dial not on M' : 'saved (camera offline or dial not on M)'
+}
+
+const liveGrants = (): SessionGrant[] => (state.sessionGrants || []).filter(g => g.expiresAt > Date.now())
+
 async function applyCommands(items: { command: unknown; assertion: OwnerAssertion }[]): Promise<void> {
     let revoke = false
     let restart = false
     let updateTo: string | null = null
+    let capture = false
+    const frameInstalls: Record<string, unknown>[] = []
     for (const item of items) {
         const cmd = parseBoothCommand(item?.command)
         const id = cmd?.id || (item?.command as { id?: string })?.id
@@ -250,7 +305,7 @@ async function applyCommands(items: { command: unknown; assertion: OwnerAssertio
             cmd.deviceId !== identity?.deviceId ? 'wrong device'
             : cmd.expiresAt < now ? 'expired'
             : cmd.issuedAt > now + CLOCK_SKEW_MS ? 'issued in the future'
-            : verifyOwnerAssertion(cmd, item.assertion, OWNER_KEYS, RECOVERY_PUBLIC_KEYS)
+            : verifyOwnerAssertion(cmd, item.assertion, OWNER_KEYS, RECOVERY_PUBLIC_KEYS, liveGrants())
         if (reason) {
             console.warn(`[Guard] Rejected ${cmd.action} ${cmd.id}: ${reason}`)
             ack(`rejected: ${reason}`)
@@ -269,7 +324,7 @@ async function applyCommands(items: { command: unknown; assertion: OwnerAssertio
                 ack(state.mode === 'active' ? 'ok' : 'ignored: lock is newer than this unlock')
                 break
             case 'lock':
-                Object.assign(state, lockPatch('owner'))
+                Object.assign(state, lockPatch('owner'), { sessionGrants: [] }) // a lock also ends every owner session
                 ack('ok')
                 break
             case 'revoke':
@@ -284,6 +339,32 @@ async function applyCommands(items: { command: unknown; assertion: OwnerAssertio
                 ack('ok')
                 break
             }
+            case 'grant_session': {
+                if (state.mode !== 'active') { ack('ignored: locked'); break }
+                const grant = sessionGrantFrom(cmd)
+                if (!grant) { ack('rejected: bad session key'); break }
+                state.sessionGrants = [...liveGrants().filter(g => g.publicKey !== grant.publicKey), grant].slice(-10)
+                ack('ok')
+                break
+            }
+            case 'end_session':
+                state.sessionGrants = liveGrants().filter(g => g.publicKey !== (cmd.params as { publicKey?: unknown }).publicKey)
+                ack('ok')
+                break
+            case 'camera_settings':
+                if (state.mode !== 'active') { ack('ignored: locked'); break }
+                ack(await cameraSettings(cmd.params))
+                break
+            case 'install_frame':
+                if (state.mode !== 'active') { ack('ignored: locked'); break }
+                frameInstalls.push(cmd.params)
+                ack('started') // result is reported in the heartbeat status (frameInstall)
+                break
+            case 'test_capture':
+                if (state.mode !== 'active') { ack('ignored: locked'); break }
+                capture = true
+                ack('started') // result is reported in the heartbeat status (testPhoto)
+                break
             case 'restart':
                 restart = true
                 ack('ok')
@@ -301,6 +382,13 @@ async function applyCommands(items: { command: unknown; assertion: OwnerAssertio
         }
     }
     await update({})
+    if (capture) void testCapture()
+    if (frameInstalls.length) void (async () => {
+        for (const p of frameInstalls) {
+            const result = await installFrame(p, guardRequest)
+            lastFrameInstall = { frameId: String(p.frameId).slice(0, 36), result, at: Date.now() }
+        }
+    })()
 
     if (revoke && identity) {
         console.warn('[Guard] Revoked by owner: wiping identity')
@@ -321,6 +409,7 @@ async function applyCommands(items: { command: unknown; assertion: OwnerAssertio
 /** Call once after app ready and before the window loads, so the gate is right from the first IPC. */
 export async function initGuard(): Promise<void> {
     ipcMain.handle('guard:get-state', () => ({ success: true, data: guardView() }))
+    registerFrameInstallIpc()
     if (!GUARD_ENABLED) {
         setGuardLocked(false)
         console.log('[Guard] Disabled (no pinned server/owner keys in src/shared/guardPins.ts)')

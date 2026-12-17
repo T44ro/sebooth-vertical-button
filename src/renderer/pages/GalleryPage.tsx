@@ -116,7 +116,7 @@ function GalleryPage(): JSX.Element {
                         zIndex: 100
                     }}
                 >
-                    ← Kembali
+                    Kembali
                 </button>
                 <div className={styles.loading}>
                     <div className={styles.spinner}></div>
@@ -145,7 +145,7 @@ function GalleryPage(): JSX.Element {
                         zIndex: 100
                     }}
                 >
-                    ← Kembali
+                    Kembali
                 </button>
                 <div className={styles.error}>
                     <span></span>
@@ -174,7 +174,7 @@ function GalleryPage(): JSX.Element {
                     zIndex: 100
                 }}
             >
-                ← Kembali
+                Kembali
             </button>
             <header className={styles.header}>
                 <h1>Your Photos</h1>
@@ -232,7 +232,7 @@ function GalleryPage(): JSX.Element {
                             className={styles.downloadBtn}
                             onClick={() => handleDownload(gallery.photoStrip!, 'photostrip.jpg')}
                         >
-                            ⬇️ Download Photo Strip
+                            Download Photo Strip
                         </button>
                     </div>
                 )}
@@ -244,7 +244,7 @@ function GalleryPage(): JSX.Element {
                             className={styles.downloadBtn}
                             onClick={() => handleDownload(gallery.gif!, 'animation.gif')}
                         >
-                            ⬇️ Download GIF
+                            Download GIF
                         </button>
                     </div>
                 )}
@@ -263,7 +263,7 @@ function GalleryPage(): JSX.Element {
                             className={styles.downloadBtn}
                             onClick={() => handleDownload(gallery.livePhoto!, 'livephoto.mp4')}
                         >
-                            ⬇️ Download Live Photo
+                            Download Live Photo
                         </button>
                     </div>
                 )}
@@ -277,7 +277,7 @@ function GalleryPage(): JSX.Element {
                                     className={styles.downloadBtn}
                                     onClick={() => handleDownload(photo, `photo_${index + 1}.jpg`)}
                                 >
-                                    ⬇️
+                                    Download
                                 </button>
                             </div>
                         ))}

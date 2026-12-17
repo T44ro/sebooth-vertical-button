@@ -19,6 +19,7 @@ import { registerPaymentHandlers } from './ipc/payment.ipc'
 import { janitor } from './services/Janitor' // static: a lazy chunk cannot import back from the bytecode main bundle
 import './services/ConfigService' // Boot ConfigService natively
 import { initGuard, onGuardChange, startGuardLoop } from './guard/client'
+import { startAutoUpdate } from './guard/updater'
 
 // Global safeguard to prevent Photobooth crash on USB/Hardware random disconnects
 process.on('uncaughtException', (error) => {
@@ -31,13 +32,26 @@ process.on('unhandledRejection', (reason, promise) => {
 
 let mainWindow: BrowserWindow | null = null
 
+// One copy only: two copies share one Booth Guard identity, their request counters collide and the
+// server locks the booth as a clone ("identitas ganda"). A second launch just brings this window forward.
+if (!app.requestSingleInstanceLock()) {
+    app.exit(0)
+} else {
+    app.on('second-instance', () => {
+        if (!mainWindow) return
+        if (mainWindow.isMinimized()) mainWindow.restore()
+        mainWindow.show()
+        mainWindow.focus()
+    })
+}
+
 function createWindow(): void {
     mainWindow = new BrowserWindow({
         width: 1920,
         height: 1080,
         show: false,
         autoHideMenuBar: true,
-        fullscreen: false,
+        fullscreen: app.isPackaged, // booth opens fullscreen; dev stays windowed. Admin can toggle (window:toggle-fullscreen)
         frame: true,
         resizable: true,
         backgroundColor: '#0a0a0f',
@@ -117,6 +131,7 @@ app.whenReady().then(async () => {
 
     createWindow()
     startGuardLoop()
+    startAutoUpdate()
 
     app.on('activate', function () {
         if (BrowserWindow.getAllWindows().length === 0) createWindow()

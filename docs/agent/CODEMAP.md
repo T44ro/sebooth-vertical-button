@@ -20,11 +20,12 @@ Browser/iPad (remote admin) ──fetch──> main/server.ts (Express :5050) �
 | Default/persist config di main | `main/services/ConfigService.ts` |
 | Tambah IPC baru | `main/ipc/<ns>.ipc.ts` + `preload/index.ts` (366) + tipe di `shared/types.ts` |
 | Tombol fisik 1/2/3 (rail kanan + anti-bounce) | `renderer/components/ButtonRail/ButtonRail.tsx` — page memanggil `useButtonHints({1,2,3})`; `KeyGuard` membuang tekanan dobel. Handler key tetap di tiap page |
+| Gambar halaman depan (kru Kamera/Strip/Film, tirai, cermin lampu) | `scripts/draw-landing-art.py` (gambar ulang semua, ±1 menit) → `renderer/assets/landing/*.webp`; pemasangan `CREW`/`Crew` + `.booth` di `Landing.tsx`, posisi dan gerak di `Landing.module.css` |
 | Animasi abstrak beranda (gradasi 2D, overlay live cam) | `renderer/components/brand/AmbientArt.tsx` (canvas: aurora/shapes/waves), config `landingArt`, layer `.artLayer` di `Landing.module.css`, kartu "Animasi Beranda" di Admin tab timers |
 | Brand: logo animasi, font, tema poster | `renderer/components/brand/SeboothLogo.tsx` (+ `seboothLogoParts.ts`, port dari website), `renderer/styles/brand.css` (`.kiosk-title`, `.kiosk-kicker`, `.kiosk-num`), token `--brand-*` di `global.css` |
 | Kamera DSLR Canon | `main/handlers/CanonEDSDKCamera.ts` (1042) ↔ `main/lib/canon/CanonHelper.cs` (629, compile → `CanonHelper.exe`) |
-| ISO/shutter/aperture Canon + template indoor/outdoor | tabel `shared/canonExposure.ts`, `CanonEDSDKCamera.setExposureProp` → helper `SET_PROP iso|tv|av`, dipasang saat connect (`applyExposurePreset`), kartu "Atur kamera dari aplikasi" (ON/OFF) di Admin tab Printers; ON + ISO≥800 = pengurang grain di `ImageProcessor.prepareSlot` |
-| Tes kamera tanpa sesi (preview capture card + hasil test capture) | `components/CameraTestPanel` (Admin tab Printers, di bawah pilihan Live Preview Source) |
+| ISO/shutter/aperture Canon + template indoor/outdoor | tabel `shared/canonExposure.ts`, `CanonEDSDKCamera.setExposureProp` → helper `SET_PROP iso|tv|av`, dipasang saat connect (`applyExposurePreset`), menu Kamera di Admin (saklar "Atur kamera dari aplikasi"); nyala + ISO≥800 = pengurang grain di `ImageProcessor.prepareSlot` |
+| Tes kamera tanpa sesi (preview capture card + hasil test capture) | `components/CameraTestPanel` (Admin → Kamera, grup "Live view di layar booth") |
 | Kamera lain | `main/handlers/`: `DigiCamHTTPCamera`, `DigiCamControlCamera`, `WIACamera`, `WIAShutterCamera`, `GPhotoCamera`, `MockCamera`; interface `CameraHandler.ts` |
 | Pilih handler kamera / capture IPC | `main/ipc/camera.ipc.ts` (279) |
 | Live view + countdown + capture UI | `renderer/pages/CaptureSession.tsx` (1521 — terbesar, baca per bagian) |
@@ -47,18 +48,18 @@ Browser/iPad (remote admin) ──fetch──> main/server.ts (Express :5050) �
 | Batas path IPC file | `main/lib/safePath.ts` (dipakai system/image/printer/cloud ipc) |
 | Fuses / bytecode build | `scripts/afterPack.cjs`, `electron.vite.config.ts` |
 | Update jarak jauh (rilis GCS) | `main/guard/updater.ts`, `scripts/publish-release.mjs`, `build.publish` di `package.json` |
-| Admin Dashboard | `renderer/pages/AdminDashboard.tsx` (3769 — **jangan baca utuh**; grep `activeTab === '<tab>'`) |
+| Admin Dashboard | `renderer/pages/AdminDashboard.tsx` (2052 — **jangan baca utuh**; daftar menu di `MENU`, baris setelan dari `components/Settings`) |
 | Portrait / tema | `.module.css` tiap page (`:global(body.app-portrait)`), `renderer/styles/global.css`; lebar stage = `100vw - var(--rail-w)` |
 
 ## Halaman (`renderer/pages/`, route → file)
 | Route | File | Isi |
 |---|---|---|
-| `/` | `Landing.tsx` (607) | attract loop, custom bg, live cam bg |
+| `/` | `Landing.tsx` (660) | attract loop, custom bg, live cam bg |
 | `/queue` | `QueueDisplay.tsx` (557) | IDLE/CALLED, QR link sesi |
 | `/payment` | `PaymentGateway.tsx` (488) | order summary, cetak tambahan, QRIS |
 | `/frames` | `FrameSelection.tsx` (260) | carousel frame |
 | `/capture` | `CaptureSession.tsx` (1521) | live view, countdown, capture, live photo |
-| `/photo-review` | `PhotoReviewPage.tsx` (267) | pratinjau strip + retake (konser → `/finalize`) |
+| `/photo-review` | `PhotoReviewPage.tsx` (267) | pratinjau strip + mirror + retake (konser → `/finalize`) |
 | `/finalize` | `FinalizePage.tsx` | konser: preview strip, key 2 mirror, key 3/auto 15s cetak |
 | `/flipbook` | `FlipbookPage.tsx` | paket flipbook: frame burst dari router state → `image:flipbook-sheets` (`services/FlipbookSheets.ts`) → preview animasi → cetak semua lembar berurutan (`printer:print`), auto 20s |
 | `/loket` | `PickupCounter.tsx` | dashboard loket (juga dari HP: `http://<ip>:5050/#/loket`): cari kode, filter status/booth, tandai diambil, cetak ulang (satu/semua gagal), status booth via heartbeat. Selalu lewat HTTP `/api/print/*` di `server.ts` |
@@ -67,7 +68,7 @@ Browser/iPad (remote admin) ──fetch──> main/server.ts (Express :5050) �
 | `/sharing` | `SharingPage.tsx` (225) | QR besar, tombol print/home |
 | `/printing` | `PrintingPage.tsx` (245) | kirim ke print queue |
 | `/gallery` | `GalleryPage.tsx` (304) | galeri lokal |
-| `/admin` | `AdminDashboard.tsx` (3769) | tab: timers, frames, filters, printers, payment, sharing, queue, webhook, history, button-indicator |
+| `/admin` | `AdminDashboard.tsx` (2052) | menu samping: event, history, queue / flow, frames, filters, payment, sharing / camera, printer, display, system |
 
 Komponen: `ConfirmBackHomeModal`, `EmailModal`, `PrintQuantityModal`, `QRCodeModal`, `SessionTimer`.
 

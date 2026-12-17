@@ -55,13 +55,6 @@ const ReviewSession: React.FC = () => {
         }
     }, [currentSession, photos, navigate])
 
-    // Sync mirror setting from global config on load if defined
-    useEffect(() => {
-        if (config && config.mirrorOutput !== undefined) {
-            setIsMirrored(config.mirrorOutput)
-        }
-    }, [config, setIsMirrored])
-
     // Current active filter index
     const activeIndex = FILTERS.findIndex(f => f.id === (selectedFilter || 'none'))
     const safeActiveIndex = activeIndex === -1 ? 0 : activeIndex

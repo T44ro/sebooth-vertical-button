@@ -7,10 +7,8 @@ import { ConfirmBackHomeModal } from '../components/ConfirmBackHomeModal'
 import styles from './PhotoReviewPage.module.css'
 import { useSwipe } from '../lib/useSwipe'
 import { useElementSize } from '../lib/useElementHeight'
+import { useEmitOnChange, emitMascot } from '../lib/mascotEvents'
 import { useButtonHints, useInputMode } from '../components/ButtonRail/ButtonRail'
-
-// Session whose mirror flag was already set from the admin default (survives the capture/retake round trips)
-let mirrorSessionId: string | null = null
 
 function PhotoReviewPage(): JSX.Element | null {
     const navigate = useNavigate()
@@ -45,16 +43,15 @@ function PhotoReviewPage(): JSX.Element | null {
     const bottomSize = useElementSize(bottomRef)
     const touch = useInputMode() === 'touch'
     const single = touch || config.appOrientation === 'portrait'
-    // Concert on the touch booth: the mirror choice lives here (portrait still picks it on /finalize)
-    const mirrorHere = isConcert && touch
-
-    // Start each session from the admin default once; retakes come back here and must keep the customer's choice
-    useEffect(() => {
-        if (!mirrorHere || !currentSession || mirrorSessionId === currentSession.id) return
-        mirrorSessionId = currentSession.id
-        setIsMirrored(!!config.mirrorOutput)
-    }, [mirrorHere, currentSession, config.mirrorOutput, setIsMirrored])
-    const flip = mirrorHere && isMirrored ? ' scaleX(-1)' : ''
+    // Mirror is chosen here, before the filter. Touch: button in the header. Button booth: three keys cannot hold
+    // next + retake + mirror, so the page opens on the whole strip (2 = mirror); key 1 then walks the photos
+    // (2 = retake) and returns to the strip. Concert portrait keeps its mirror step on /finalize.
+    const stripStep = !touch && !isConcert
+    const [onStrip, setOnStrip] = useState(stripStep)
+    const toggleMirror = useCallback(() => setIsMirrored(!isMirrored), [isMirrored, setIsMirrored])
+    useEmitOnChange(isMirrored, () => emitMascot('mirror', { on: isMirrored ? 'on' : 'off' }))
+    // Outermost, like buildComposite: the framing (pan) is mirrored along with the photo
+    const flip = isMirrored ? 'scaleX(-1) ' : ''
 
     // No session (ended, or the page was reloaded): home, /capture would start a new unpaid one. No photos: take them.
     useEffect(() => {
@@ -104,7 +101,7 @@ function PhotoReviewPage(): JSX.Element | null {
         updateScale()
         window.addEventListener('resize', updateScale)
         return () => window.removeEventListener('resize', updateScale)
-    }, [sessionFrame])
+    }, [sessionFrame, onStrip])
 
     // Slide navigation
     const handlePrevSlide = useCallback(() => {
@@ -116,6 +113,18 @@ function PhotoReviewPage(): JSX.Element | null {
         if (captureSlots.length === 0) return
         setActiveIndex(prev => (prev + 1) % captureSlots.length)
     }, [captureSlots.length])
+
+    // Key 1: next photo; on the button booth the strip is the stop before the first and after the last one
+    const handleKey1 = useCallback(() => {
+        if (onStrip) {
+            setActiveIndex(0)
+            setOnStrip(false)
+        } else if (stripStep && activeIndex >= captureSlots.length - 1) {
+            setOnStrip(true)
+        } else {
+            handleNextSlide()
+        }
+    }, [onStrip, stripStep, activeIndex, captureSlots.length, handleNextSlide])
 
     // Retake Active Photo
     const handleRetakePhoto = useCallback(() => {
@@ -226,10 +235,11 @@ function PhotoReviewPage(): JSX.Element | null {
 
             if (e.key === '1') {
                 e.preventDefault()
-                handleNextSlide()
+                handleKey1()
             } else if (e.key === '2') {
                 e.preventDefault()
-                handleRetakePhoto()
+                if (onStrip) toggleMirror()
+                else handleRetakePhoto()
             } else if (e.key === '3') {
                 e.preventDefault()
                 handleContinue()
@@ -238,7 +248,7 @@ function PhotoReviewPage(): JSX.Element | null {
 
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [isSwapping, isAdjusting, currentScale, handleReset, handleZoomChange, handleNextSlide, handleRetakePhoto, handleContinue])
+    }, [isSwapping, isAdjusting, currentScale, handleReset, handleZoomChange, handleKey1, onStrip, toggleMirror, handleRetakePhoto, handleContinue])
 
     // Timeout handler
     const handleTimeout = useCallback(() => {
@@ -265,8 +275,14 @@ function PhotoReviewPage(): JSX.Element | null {
         1: { label: 'Reset posisi', onScreen: true },
         2: { label: `Zoom (+${Math.round(currentScale * 100)}%)`, onScreen: true },
         3: { label: 'Selesai atur', primary: true, onScreen: true }
+    } : onStrip ? {
+        1: { label: 'Cek atau ulangi foto' },
+        2: { label: `Ganti mirror (${isMirrored ? 'ON' : 'OFF'})` },
+        3: { label: 'Lanjut', primary: true }
     } : {
-        1: captureSlots.length > 1 ? { label: 'Foto berikutnya', onScreen: true } : null,
+        1: stripStep && activeIndex >= captureSlots.length - 1
+            ? { label: 'Selesai cek' }
+            : captureSlots.length > 1 ? { label: 'Foto berikutnya', onScreen: true } : null,
         2: retakeLocked ? null : { label: 'Ulangi foto ini' },
         3: { label: isConcert ? 'Lanjut cetak' : 'Lanjut', primary: true }
     })
@@ -310,7 +326,7 @@ function PhotoReviewPage(): JSX.Element | null {
         gestureRef.current = {
             ...liveRef.current,
             dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
-            midX: ((a.x + b.x) / 2 - cx) / ratio,
+            midX: (isMirrored ? -1 : 1) * ((a.x + b.x) / 2 - cx) / ratio,
             midY: ((a.y + b.y) / 2 - cy) / ratio
         }
     }
@@ -334,7 +350,8 @@ function PhotoReviewPage(): JSX.Element | null {
         const { ratio, cx, cy } = slotFrame(e.currentTarget)
         const a = pts[0]
         const b = pts[1] || a
-        const midX = ((a.x + b.x) / 2 - cx) / ratio
+        // Mirrored preview flips the framing too (outermost scaleX(-1)): screen x runs against panX
+        const midX = (isMirrored ? -1 : 1) * ((a.x + b.x) / 2 - cx) / ratio
         const midY = ((a.y + b.y) / 2 - cy) / ratio
         if (pts.length >= 2) {
             // Keep the photo point that was under the fingers' midpoint under it: pan = mid - s * u
@@ -381,15 +398,25 @@ function PhotoReviewPage(): JSX.Element | null {
             <div className={styles.content}>
                 <header className={styles.header}>
                     <div>
-                        <h1 className="kiosk-title">
-                            Foto <em className="kiosk-num">{activeIndex + 1}</em> <span className="kiosk-num">/ {captureSlots.length}</span>
-                        </h1>
+                        {onStrip ? (
+                            <>
+                                <h1 className="kiosk-title">Cek fotomu</h1>
+                                <p className={styles.mirrorLead}>
+                                    {isMirrored ? 'Seperti di cermin. Tekan 2 untuk membaliknya.' : 'Seperti dilihat orang lain. Tekan 2 untuk mirror.'}
+                                </p>
+                            </>
+                        ) : (
+                            <h1 className="kiosk-title">
+                                Foto <em className="kiosk-num">{activeIndex + 1}</em> <span className="kiosk-num">/ {captureSlots.length}</span>
+                            </h1>
+                        )}
                     </div>
-                    {mirrorHere && (
+                    {touch && (
                         <button
                             type="button"
                             className={`${styles.mirrorBtn} ${isMirrored ? styles.mirrorOn : ''}`}
-                            onClick={() => setIsMirrored(!isMirrored)}
+                            onClick={toggleMirror}
+                            aria-pressed={isMirrored}
                         >
                             Mirror {isMirrored ? 'ON' : 'OFF'}
                         </button>
@@ -398,7 +425,7 @@ function PhotoReviewPage(): JSX.Element | null {
                 </header>
 
                 {/* Single Unified Container Card */}
-                <div className={styles.unifiedCardContainer}>
+                <div className={`${styles.unifiedCardContainer} ${onStrip ? styles.onStrip : ''}`}>
                     {/* Top Portion: Photo Strip Frame Preview */}
                     <div className={styles.topSection}>
                         <div className={styles.framePreviewContainer} ref={containerRef}>
@@ -415,7 +442,7 @@ function PhotoReviewPage(): JSX.Element | null {
                                 {sessionFrame.slots.map((slot) => {
                                     const sourceSlot = slot.duplicateOfSlotId || slot.id
                                     const photo = photos.find(p => p.slotId === sourceSlot)
-                                    const isSelectedSlot = activeSlot && (activeSlot.id === slot.id || activeSlot.id === slot.duplicateOfSlotId)
+                                    const isSelectedSlot = !onStrip && activeSlot && (activeSlot.id === slot.id || activeSlot.id === slot.duplicateOfSlotId)
 
                                     return (
                                         <div
@@ -424,7 +451,9 @@ function PhotoReviewPage(): JSX.Element | null {
                                             onClick={() => {
                                                 if (swapCandidate) return handleSwapTo(sourceSlot)
                                                 const targetIdx = captureSlots.findIndex(s => s.id === sourceSlot)
-                                                if (targetIdx !== -1) setActiveIndex(targetIdx)
+                                                if (targetIdx === -1) return
+                                                setActiveIndex(targetIdx)
+                                                setOnStrip(false)
                                             }}
                                             style={{
                                                 position: 'absolute',
@@ -443,7 +472,7 @@ function PhotoReviewPage(): JSX.Element | null {
                                                     alt={`Slot ${slot.id}`}
                                                     className={styles.slotImage}
                                                     style={{
-                                                        transform: `translate(${photo.panX || 0}px, ${photo.panY || 0}px) scale(${photo.scale || 1})${flip}`,
+                                                        transform: `${flip}translate(${photo.panX || 0}px, ${photo.panY || 0}px) scale(${photo.scale || 1})`,
                                                         transformOrigin: 'center center'
                                                     }}
                                                 />
@@ -538,7 +567,7 @@ function PhotoReviewPage(): JSX.Element | null {
                                                             }
                                                         }}
                                                         style={{
-                                                            transform: `translate(${(photo.panX || 0) * cardSlotRatio}px, ${(photo.panY || 0) * cardSlotRatio}px) scale(${photo.scale || 1})${flip}`,
+                                                            transform: `${flip}translate(${(photo.panX || 0) * cardSlotRatio}px, ${(photo.panY || 0) * cardSlotRatio}px) scale(${photo.scale || 1})`,
                                                             transformOrigin: 'center center',
                                                             pointerEvents: 'none',
                                                             userSelect: 'none'

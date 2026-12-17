@@ -164,12 +164,8 @@ export const buildComposite = async (params: {
             const panX = photo.panX || 0
             const panY = photo.panY || 0
 
-            if (mirror) {
-                ctx.scale(-1, 1)
-                ctx.translate(-panX, panY)
-            } else {
-                ctx.translate(panX, panY)
-            }
+            if (mirror) ctx.scale(-1, 1) // flips the framing (pan) along with the photo
+            ctx.translate(panX, panY)
             ctx.scale(scale, scale)
 
             const sized = await printReady(photo.imagePath, img, Math.ceil(drawWidth * scale), Math.ceil(drawHeight * scale))
@@ -269,12 +265,8 @@ export const buildGifFrames = async (frame: FrameConfig, photos: CapturedPhoto[]
         gctx.fillRect(0, 0, gifCanvas.width, gifCanvas.height)
         gctx.save()
         gctx.translate(gifCanvas.width / 2, gifCanvas.height / 2)
-        if (mirror) {
-            gctx.scale(-1, 1)
-            gctx.translate(-panX, panY)
-        } else {
-            gctx.translate(panX, panY)
-        }
+        if (mirror) gctx.scale(-1, 1)
+        gctx.translate(panX, panY)
         gctx.scale(scale, scale)
         const sized = await printReady(photo.imagePath, img, Math.ceil(dw * scale), Math.ceil(dh * scale))
         gctx.drawImage(sized, -dw / 2, -dh / 2, dw, dh)
@@ -320,8 +312,6 @@ export const buildSaveParams = async (params: {
         mirrorOutput: params.mirror,
         cameraRotation: config.cameraRotation || 0,
         digitalZoom: config.digitalZoom || 1,
-        // EDSDK clips (camera movie, or the HDMI/EVF fallback) are the raw, unrotated sensor picture
-        videoSource: config.cameraMode === 'edsdk' ? 'camera' as const : 'webcam' as const,
         frameConfig: {
             width: frame.canvasWidth,
             height: frame.canvasHeight,

@@ -49,6 +49,13 @@ export interface PrinterDevice {
     isDefault: boolean
 }
 
+// Remaining prints of a DNP printer (DS-RX1), from lib/dnp/DnpStatus.exe
+export interface PrinterPaper {
+    remaining: number
+    status: number
+    at: number
+}
+
 export interface PrintResult {
     success: boolean
     error?: string
@@ -235,7 +242,8 @@ export interface AppConfig {
     // Layout Settings
     appOrientation: 'landscape' | 'portrait' // Screen/App layout orientation
     cameraRotation?: 0 | 90 | 180 | 270 // Camera physical tilt/rotation angle (0, 90, 180, 270 deg)
-    mirrorOutput: boolean // Toggle to mirror output by default
+    mirrorOutput: boolean // New sessions start mirrored (selfie view); the customer can switch it off after the shots
+    mirrorSelfie?: boolean // set once mirrorOutput was switched on for booths saved before it became the default
 
     // Custom Background Settings
     customBgLandscape?: string // File path to custom landscape background

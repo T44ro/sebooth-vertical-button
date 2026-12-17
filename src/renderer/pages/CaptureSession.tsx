@@ -533,28 +533,12 @@ function CaptureSession(): JSX.Element {
         const ctx = canvas.getContext('2d')
         if (!ctx) return null
 
+        // The live view is rotate(rot) scaleX(-1); the same picture unmirrored is rotate(-rot).
+        // Saved unmirrored like a camera file, so "mirror" means the same thing for every camera.
         ctx.save()
-        if (rotation === 90) {
-            ctx.translate(canvas.width / 2, canvas.height / 2)
-            ctx.rotate((90 * Math.PI) / 180)
-            ctx.scale(-1, 1)
-            ctx.drawImage(video, -video.videoWidth / 2, -video.videoHeight / 2, video.videoWidth, video.videoHeight)
-        } else if (rotation === 270) {
-            ctx.translate(canvas.width / 2, canvas.height / 2)
-            ctx.rotate((270 * Math.PI) / 180)
-            ctx.scale(-1, 1)
-            ctx.drawImage(video, -video.videoWidth / 2, -video.videoHeight / 2, video.videoWidth, video.videoHeight)
-        } else if (rotation === 180) {
-            ctx.translate(canvas.width / 2, canvas.height / 2)
-            ctx.rotate((180 * Math.PI) / 180)
-            ctx.scale(-1, 1)
-            ctx.drawImage(video, -video.videoWidth / 2, -video.videoHeight / 2, video.videoWidth, video.videoHeight)
-        } else {
-            // Standard 0deg mirror mode
-            ctx.translate(canvas.width, 0)
-            ctx.scale(-1, 1)
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-        }
+        ctx.translate(canvas.width / 2, canvas.height / 2)
+        ctx.rotate((-rotation * Math.PI) / 180)
+        ctx.drawImage(video, -video.videoWidth / 2, -video.videoHeight / 2, video.videoWidth, video.videoHeight)
         ctx.restore()
 
         // Return as data URL
@@ -798,11 +782,9 @@ function CaptureSession(): JSX.Element {
                     // The shot shown after the shutter must look exactly like the live view: same turn, same mirror.
                     const shot = dataUrl
                     const rotation = config.cameraRotation || 0
-                    // Camera file: the browser already turned it upright from EXIF; the live view is mirrored
+                    // The photo is already upright (camera file from EXIF, webcam from the canvas); the live view is mirrored
                     let transform = 'scaleX(-1)'
-                    if (fromWebcam) {
-                        transform = 'none' // the canvas already drew it turned + mirrored like the live view
-                    } else if (rotation === 90 || rotation === 270) {
+                    if (!fromWebcam && (rotation === 90 || rotation === 270)) {
                         const rawSideways = await new Promise<boolean>((resolve) => {
                             const im = new Image()
                             im.onload = () => resolve(im.naturalWidth > im.naturalHeight)
@@ -1660,7 +1642,7 @@ function CaptureSession(): JSX.Element {
                         {/* Scale X Slider */}
                         <div style={{ marginBottom: '15px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px' }}>
-                                <label>↔️ Lebar Video (Scale X)</label>
+                                <label>Lebar Video (Scale X)</label>
                                 <span>{Math.round((config.cameraScaleX !== undefined ? config.cameraScaleX : (config.selectedCameraId ? 0.75 : 1.0)) * 100)}%</span>
                             </div>
                             <input
@@ -1677,7 +1659,7 @@ function CaptureSession(): JSX.Element {
                         {/* Scale Y Slider */}
                         <div style={{ marginBottom: '15px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px' }}>
-                                <label>↕️ Tinggi Video (Scale Y)</label>
+                                <label>Tinggi Video (Scale Y)</label>
                                 <span>{Math.round((config.cameraScaleY !== undefined ? config.cameraScaleY : 1.0) * 100)}%</span>
                             </div>
                             <input
@@ -1694,7 +1676,7 @@ function CaptureSession(): JSX.Element {
                         {/* Offset X Slider */}
                         <div style={{ marginBottom: '15px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px' }}>
-                                <label>⬅️Geser Horizontal (X)</label>
+                                <label>Geser Horizontal (X)</label>
                                 <span>{config.cameraOffsetX || 0}px</span>
                             </div>
                             <input
@@ -1711,7 +1693,7 @@ function CaptureSession(): JSX.Element {
                         {/* Offset Y Slider */}
                         <div style={{ marginBottom: '20px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px' }}>
-                                <label>⬆️⬇️ Geser Vertikal (Y)</label>
+                                <label>Geser Vertikal (Y)</label>
                                 <span>{config.cameraOffsetY || 0}px</span>
                             </div>
                             <input

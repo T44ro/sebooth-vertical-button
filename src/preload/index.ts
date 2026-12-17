@@ -6,6 +6,7 @@ import {
     CameraPropertyValues,
     PrinterDevice,
     PrintResult,
+    PrinterPaper,
     PhotoSlot,
     APIResponse
 } from '../shared/types'
@@ -19,7 +20,14 @@ const api = {
             const subscription = (_: any, view: any) => callback(view)
             ipcRenderer.on('guard:state', subscription)
             return () => { ipcRenderer.removeListener('guard:state', subscription) }
-        }
+        },
+        // Owner install_frame from the website: the renderer adds the frame, then confirms
+        onInstallFrame: (callback: (req: { reqId: string; frame: any }) => void): (() => void) => {
+            const subscription = (_: any, req: any) => callback(req)
+            ipcRenderer.on('guard:install-frame', subscription)
+            return () => { ipcRenderer.removeListener('guard:install-frame', subscription) }
+        },
+        frameInstalled: (reqId: string, ok: boolean): Promise<APIResponse<void>> => ipcRenderer.invoke('guard:frame-installed', reqId, ok)
     },
 
     // Camera APIs
@@ -103,6 +111,10 @@ const api = {
             
         getHistory: (): Promise<APIResponse<any[]>> =>
             ipcRenderer.invoke('printer:get-history'),
+
+        // Remaining paper (DNP printers only; null otherwise)
+        getPaper: (): Promise<APIResponse<PrinterPaper | null>> =>
+            ipcRenderer.invoke('printer:paper'),
             
         onQueueUpdate: (callback: (queue: any[]) => void) => {
             const sub = (_: any, data: any[]) => callback(data)

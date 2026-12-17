@@ -319,7 +319,7 @@ function PickupCounter(): JSX.Element {
             )}
             {status && !status.printServerEnabled && (
                 <div className={`${styles.banner} ${styles.bannerWarn}`}>
-                    Mode Print Server belum aktif di laptop ini, jadi booth tidak bisa mengirim cetakan. Aktifkan di Admin → Printers.
+                    Mode Print Server belum aktif di laptop ini, jadi booth tidak bisa mengirim cetakan. Nyalakan di Admin, menu Printer: pilih Terima dari booth lain.
                 </div>
             )}
             {failedOpen > 0 && (

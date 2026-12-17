@@ -8,6 +8,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import * as os from 'os'
 import { assertReadable } from '../lib/safePath'
+import { getPrinterPaper, startPrinterPaperPolling } from '../services/PrinterPaperService'
 
 /**
  * Register all printer-related IPC handlers
@@ -23,6 +24,9 @@ export function registerPrinterHandlers(ipcMain: IpcMain): void {
         remotePrintService.sendHeartbeat(config.deviceName || 'Booth', config.boothCode)
     }, 10000)
 
+
+    startPrinterPaperPolling()
+    ipcMain.handle('printer:paper', async () => ({ success: true, data: getPrinterPaper() }))
 
     // List available printers
     ipcMain.handle('printer:list', async (): Promise<APIResponse<PrinterDevice[]>> => {

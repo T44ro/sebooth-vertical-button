@@ -32,7 +32,7 @@ Approval, lockdown, dan remote control untuk setiap instalasi Sebooth. Website (
 6. Desktop: isi `src/shared/guardPins.ts` (`SERVER_PUBLIC_KEY`, `OWNER_KEYS` = snippet tiap device, `RECOVERY_PUBLIC_KEYS`). Build + install.
 7. Setiap booth muncul `pending` di dashboard → Approve dengan passkey. Set PIN admin (tombol "PIN admin").
 8. Setelah semua booth jalan dengan build guard:
-   - hapus `.env` dan `gcs-key.json` dari `build.extraResources` (`package.json`) dan `copy-gcs-key.js` dari `prebuild:dist`;
+   - `.env` dan `gcs-key.json` otomatis tidak ikut installer guard (`scripts/afterPack.cjs`), dan `publish-release.mjs` menolak build yang masih membawanya;
    - kosongkan `dokuSecretKey`, `midtransServerKey`, `queueWebhookSecret` di Admin tiap booth (tidak dipakai lagi);
    - ganti `QUEUE_WEBHOOK_SECRET` di Vercel ke nilai acak baru (default lama `sebooth-queue-webhook-2026` tertanam di semua build lama), rotasi Gmail app password, DOKU secret, Midtrans server key, dan buat service account GCS baru — semua yang lama sudah pernah ikut di installer;
    - cabut izin tulis anon di tabel `sessions`/`media` Supabase.
@@ -58,3 +58,13 @@ Hanya booth `active` yang mau update; downgrade ditolak. Kunci GCS untuk upload 
 - `operatorAction` di `QueueService` memanggil `/api/queue/operator/action` yang butuh login admin, jadi dari kiosk selalu 403 (sudah begitu sebelum Booth Guard).
 - Update jarak jauh belum dites sampai pasang di booth asli (butuh rilis di bucket); installer belum code-signed, jadi Windows SmartScreen bisa memperingatkan saat instal manual.
 - `EnableEmbeddedAsarIntegrityValidation` belum dinyalakan (perlu electron-builder yang menanam hash integritas di Windows).
+
+## Sesi owner (login sekali per booth)
+`grant_session` (wajib passkey/recovery) menyematkan kunci P-256 buatan browser (non-extractable, IndexedDB `sebooth-booth-session`) ke booth, maks 12 jam (`SESSION_MAX_MS`), disimpan di state guard bertanda tangan (`sessionGrants`) dan dicerminkan di tabel `booth_sessions`. Perintah di `SESSION_ACTIONS` boleh ditandatangani kunci itu (`type: 'session'`, ECDSA P-256 P1363 atas `SEBOOTH-SESSION-V1\n<canonicalJSON>`); approve/lock/unlock/revoke/update/grant_session tetap passkey. Booth memverifikasi sendiri (tidak percaya server). Lock mencabut semua sesi; buka booth lain atau logout web menghapus kunci di browser (`src/lib/boothSession.ts`). Aksi baru yang aman untuk sesi → tambahkan ke `SESSION_ACTIONS` di **kedua** repo.
+
+## Remote kamera, foto tes, frame
+- `camera_settings` {preset: indoor|outdoor|manual, iso, shutter}: indoor/outdoor disimpan ke `exposurePresets` (dipasang tiap kamera connect), manual hanya live. Hanya Canon EDSDK lewat helper (aperture/WB tidak: jalur PowerShell membuka sesi kedua).
+- `test_capture`: jepret satu foto (ditolak kalau capture lain sedang jalan), JPEG ke `/api/booth/test-photo` (tabel `booth_test_photos`, 1 foto per booth).
+- `install_frame` {frameId, sha256, activate}: file dari bucket privat `booth-frames` via `/api/booth/frame-url`; hash wajib cocok dengan yang ditandatangani owner. `activate` hanya menambah ke `activeFrameIds` kalau daftar itu tidak kosong (kosong = semua frame tampil).
+- Ketiganya boleh lewat sesi owner; hasil dilaporkan di heartbeat (`exposure`, `testPhoto`, `frameInstall`).
+- `SERVER_PUBLIC_KEY` wajib sama dengan key publik dari `BOOTH_SIGNING_KEY` di Vercel: cek di `https://www.sebooth.in/api/booth/server-key` sebelum build. Beda key = booth membuang semua respons server, tidak pernah dapat deviceId dan tidak muncul di admin (Desember 2026).

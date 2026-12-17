@@ -247,6 +247,18 @@
     flex-direction: column;
 }
 
+/* First stop: the whole strip alone, with the mirror on key 2 */
+:global(body.app-portrait) .onStrip .bottomSection {
+    display: none;
+}
+
+:global(body.app-portrait) .mirrorLead {
+    margin-top: 8px;
+    font-size: 30px;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+
 /* ══════════════════════════════════════════════════════════════
    PHOTO ADJUSTMENT (PAN & ZOOM) STYLES
    ══════════════════════════════════════════════════════════════ */
@@ -574,9 +586,9 @@
     right: 20px;
 }
 
-/* ══ LANDSCAPE (touch booth) ONLY ══ concert mirror toggle in the header (only rendered in touch mode) */
+/* ══ LANDSCAPE (touch booth) ONLY ══ mirror toggle in the header (only rendered in touch mode) */
 .mirrorBtn {
-    margin-top: 76px;
+    margin-top: 64px; /* centred on the Batal pill next to it */
     margin-left: auto;
     margin-right: 12px;
     min-height: 56px;

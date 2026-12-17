@@ -6,7 +6,7 @@ import { MASCOT_EVENT, type MascotAction, type MascotEventDetail } from '../../l
 import styles from './MascotAssistant.module.css'
 
 /**
- * Optional helper (Admin → Maskot Asisten, touch/landscape booth only).
+ * Optional helper (Admin → Tampilan → Maskot asisten, touch/landscape booth only).
  * Adaptive: each page is a short list of steps; pages report what the customer does (lib/mascotEvents),
  * the mascot reacts to that action and its next tip skips the steps already done.
  * Tap the mascot for the next open step; it also speaks after the page-change act and after a quiet spell.
@@ -39,6 +39,7 @@ const STEPS: Record<string, Step[]> = {
     '/photo-review': [
         { line: 'Geser untuk lihat foto lainnya', doneBy: ['swipe'] },
         { line: 'Kurang pas? Ketuk Ulangi foto ini' },
+        { line: 'Mirror membalik hasil kiri-kanan', doneBy: ['mirror'] },
         { line: 'Sudah oke? Ketuk Lanjut' }
     ],
     '/review': [
@@ -69,6 +70,9 @@ const STEPS: Record<string, Step[]> = {
     ]
 }
 
+const mirrorLine = (data: Record<string, string>): string =>
+    data.on === 'on' ? 'Mirror nyala, seperti di cermin' : 'Mirror mati, seperti dilihat orang lain'
+
 /** What the mascot says right after an action (null = stay quiet). `count` = times this action happened on this page. */
 function react(path: string, type: MascotAction, data: Record<string, string>, count: number): string | null {
     switch (path) {
@@ -78,10 +82,11 @@ function react(path: string, type: MascotAction, data: Record<string, string>, c
             }
             return null
         case '/photo-review':
+            if (type === 'mirror') return mirrorLine(data)
             return type === 'swipe' ? 'Ini foto lainnya. Kurang pas? Ketuk Ulangi foto ini' : null
         case '/review':
             if (type === 'filter') return `Filter ${data.name}! ${count >= 3 ? 'Sudah ketemu yang pas?' : 'Cocok? Ketuk Lanjutkan'}`
-            if (type === 'mirror') return data.on === 'on' ? 'Mirror nyala, hasilnya dibalik kiri-kanan' : 'Mirror mati, hasilnya normal lagi'
+            if (type === 'mirror') return mirrorLine(data)
             return null
         case '/output':
             return type === 'media' ? `Ini ${data.title}. Boleh difoto pakai HP-mu!` : null
