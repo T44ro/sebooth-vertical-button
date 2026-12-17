@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { app, ipcMain } from 'electron'
 import { AppConfig } from '@shared/types'
+import { writeFileAtomic } from '../lib/atomicWrite'
 
 export class ConfigService {
     private configPath: string
@@ -11,6 +12,7 @@ export class ConfigService {
     private readonly defaultConfig: AppConfig = {
         countdownDuration: 5,
         previewDuration: 2,
+        retakeMode: 'end',
         sessionTimeout: 120,
         activeFrameIds: [],
         timerEnabled: true,
@@ -139,7 +141,7 @@ export class ConfigService {
 
     private saveConfig() {
         try {
-            fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), 'utf-8')
+            writeFileAtomic(this.configPath, JSON.stringify(this.config, null, 2))
         } catch (error) {
             console.error('[ConfigService] Failed to write config to disk:', error)
         }

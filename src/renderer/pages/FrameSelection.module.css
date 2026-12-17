@@ -233,28 +233,37 @@
 /* ══ LANDSCAPE (touch booth) ONLY ══ Portrait must never be affected by rules below. */
 /* Card width is set from the measured stage in FrameSelection.tsx (touch branch) */
 :global(body.app-landscape) .dots {
-    padding: 28px 0 10px;
+    padding: 20px 0 14px;
 }
 
 :global(body.app-landscape) .carouselTrack {
     cursor: grab;
 }
 
-/* Double-tap guide under the dots */
+/* Tap guide at the bottom, under the dots (touch only); sized from the screen height */
 .touchGuide {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 12px;
-    padding: 4px 0 0;
-    font-size: 20px;
-    font-weight: 700;
-    color: #FFFFFF;
+    gap: 16px;
+    align-self: center;
+    max-width: calc(100% - 48px);
+    margin: 0 0 clamp(24px, 4.5vh, 48px);
+    padding: clamp(8px, 1.2vh, 14px) clamp(22px, 3vh, 34px);
+    font-size: clamp(24px, 3.6vh, 38px);
+    font-weight: 800;
+    line-height: 1.15;
+    text-align: center;
+    color: var(--brand-ink);
+    background: #FFFFFF;
+    border: var(--ink-line);
+    border-radius: var(--radius-full);
 }
 
 .doubleTap {
-    width: 44px;
-    height: 44px;
+    width: clamp(44px, 6vh, 64px);
+    height: clamp(44px, 6vh, 64px);
+    flex-shrink: 0;
     overflow: visible;
 }
 

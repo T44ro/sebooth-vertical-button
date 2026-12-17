@@ -36,6 +36,7 @@ interface AppConfigState {
 const defaultConfig: AppConfig = {
     countdownDuration: 5,
     previewDuration: 2,
+    retakeMode: 'end',
     sessionTimeout: 120,
     activeFrameIds: [],
     timerEnabled: true,

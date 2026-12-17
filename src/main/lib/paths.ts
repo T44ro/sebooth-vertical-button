@@ -11,11 +11,11 @@ import { existsSync } from 'fs'
 /**
  * Get the path to the ffmpeg binary.
  * - Development: resolved from @ffmpeg-installer/ffmpeg node_modules
- * - Production: bundled in resources/bin/ffmpeg.exe via extraResources
+ * - Production: <app>/resources/resources/bin/ffmpeg.exe (extraResources copies resources/ into resources/resources/)
  */
 export function getFFmpegPath(): string {
     if (app.isPackaged) {
-        const prodPath = join(process.resourcesPath, 'bin', 'ffmpeg.exe')
+        const prodPath = join(getAppResourcesPath(), 'bin', 'ffmpeg.exe')
         if (existsSync(prodPath)) {
             console.log(`[Paths] FFmpeg (production): ${prodPath}`)
             return prodPath

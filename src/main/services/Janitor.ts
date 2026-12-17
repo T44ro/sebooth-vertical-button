@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
+import { uploadQueue } from './UploadQueue';
+import { printQueueService } from './PrintQueueService';
 
 export class JanitorService {
   private readonly maxAgeDays = 3;
@@ -14,12 +16,17 @@ export class JanitorService {
     const offlineCacheDir = path.join(documentsPath, 'Sebooth', 'OfflineCache');
     const boothSessionsDir = path.join(documentsPath, 'Sebooth', 'BoothSessions');
 
-    this.sweepDirectory(sessionsDir);
-    this.sweepDirectory(offlineCacheDir);
-    this.sweepDirectory(boothSessionsDir);
+    // Photos still waiting for upload or printing stay, however old (a booth can be offline for days)
+    const inUse = [...uploadQueue.getPendingQueue(), ...printQueueService.getQueue()]
+      .filter(q => q.filePath)
+      .map(q => path.resolve(q.filePath));
+
+    this.sweepDirectory(sessionsDir, inUse);
+    this.sweepDirectory(offlineCacheDir, inUse);
+    this.sweepDirectory(boothSessionsDir, inUse);
   }
 
-  private sweepDirectory(dirPath: string) {
+  private sweepDirectory(dirPath: string, inUse: string[]) {
     if (!fs.existsSync(dirPath)) return;
 
     try {
@@ -29,20 +36,16 @@ export class JanitorService {
       const items = fs.readdirSync(dirPath);
       for (const item of items) {
         const fullPath = path.join(dirPath, item);
-        const stat = fs.statSync(fullPath);
-
-        if (stat.isDirectory()) {
-          // If the folder itself is older than maxAgeMs, we nuke it recursively
-          if (now - stat.birthtimeMs > maxAgeMs) {
-            fs.rmSync(fullPath, { recursive: true, force: true });
-            console.log(`[Janitor] Swept old session directory: ${item}`);
+        try {
+          if (now - fs.statSync(fullPath).birthtimeMs <= maxAgeMs) continue;
+          if (inUse.some(p => p === fullPath || p.startsWith(fullPath + path.sep))) {
+            console.log(`[Janitor] Kept old item, still queued: ${item}`);
+            continue;
           }
-        } else {
-          // If it's a file
-          if (now - stat.birthtimeMs > maxAgeMs) {
-             fs.unlinkSync(fullPath);
-             console.log(`[Janitor] Swept old cache file: ${item}`);
-          }
+          fs.rmSync(fullPath, { recursive: true, force: true });
+          console.log(`[Janitor] Swept old item: ${item}`);
+        } catch (e) {
+          console.error(`[Janitor] Could not sweep ${item}:`, e); // one locked file must not stop the rest
         }
       }
     } catch (e) {

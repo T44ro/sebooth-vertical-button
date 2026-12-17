@@ -10,7 +10,8 @@ import { CountdownBurst, SnapBurst } from '../components/CaptureArt/CaptureArt'
 import styles from './CaptureSession.module.css'
 import { useEmitOnChange, emitMascot } from '../lib/mascotEvents'
 
-type CaptureState = 'idle' | 'countdown' | 'capturing' | 'preview' | 'reviewPopup'
+// shotReview: retake mode 'afterShot' — the shot stays up until the customer retakes (tap / 2) or moves on (3)
+type CaptureState = 'idle' | 'countdown' | 'capturing' | 'preview' | 'shotReview' | 'reviewPopup'
 
 // Audio Context for beeps
 const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)()
@@ -42,6 +43,7 @@ function CaptureSession(): JSX.Element {
     const { config, updateConfig } = useAppConfig()
     const { photos, addPhoto, startSession, currentSession, endSession, deadline, setDeadline } = useSessionStore()
     const isConcert = !!config.concertMode
+    const retakeAfterShot = config.retakeMode === 'afterShot' && !isConcert
     const [concertTimeUp, setConcertTimeUp] = useState(false)
     const { isConnected } = useCameraStore()
 
@@ -344,7 +346,7 @@ function CaptureSession(): JSX.Element {
                 console.log('[CaptureSession] Re-initializing webcam after capture (state:', captureState, ')')
                 initWebcam()
             }
-        } else if ((captureState === 'capturing' || captureState === 'preview' || captureState === 'reviewPopup') && config.cameraMode !== 'mock' && !config.selectedCameraId) {
+        } else if ((captureState === 'capturing' || captureState === 'preview' || captureState === 'shotReview' || captureState === 'reviewPopup') && config.cameraMode !== 'mock' && !config.selectedCameraId) {
             if (streamRef.current) {
                 console.log('[CaptureSession] Stopping webcam stream to release DSLR PTP lock (state:', captureState, ')')
                 streamRef.current.getTracks().forEach(track => track.stop())
@@ -677,8 +679,8 @@ function CaptureSession(): JSX.Element {
         if (useSessionStore.getState().currentSession?.flipbook) {
             const burstMs = (config.flipbookDurationSec ?? 4) * 1000
             setBurstSaving(false)
-            // Shutter opens ~0.8 s after the call (live view suspend); after the hold only the download is left
-            setTimeout(() => setBurstSaving(true), burstMs + 800)
+            // Shutter opens ~0.3 s after the call (live view suspend); after the hold only the download is left
+            setTimeout(() => setBurstSaving(true), burstMs + 300)
             window.api.camera.burst(burstMs)
                 .then((res: { success: boolean; data?: string[]; error?: string }) => {
                     if (!res.success || !res.data?.length) {
@@ -818,6 +820,12 @@ function CaptureSession(): JSX.Element {
                         addPhoto(slot.id, dataUrl, videoUrl)
                     }
 
+                    // Retake right after the shot: keep it on screen until the customer decides
+                    if (config.retakeMode === 'afterShot' && !config.concertMode) {
+                        setCaptureState('shotReview')
+                        return
+                    }
+
                     // Show preview
                     setCaptureState('preview')
 
@@ -934,8 +942,37 @@ function CaptureSession(): JSX.Element {
         }
     }
 
+    // Retake mode 'afterShot': 3 = next pose (or on to review after the last one)
+    const autoShootRef = useRef<number | null>(null)
+    const continueAfterShot = (): void => {
+        setCaptureState('idle')
+        const next = getNextEmptySlot()
+        if (next) setCurrentSlotIndex(next.index)
+    }
+    // Tap / 2 = retake this pose: drop the shot and count down again for the same slot as soon as the
+    // preview stream is back (webcam modes reopen it in 'idle'; the countdown needs it for the live photo)
+    const retakeShot = (): void => {
+        const slot = currentFrame?.slots[currentSlotIndex]
+        if (!slot) return
+        useSessionStore.getState().removePhoto(slot.id)
+        autoShootRef.current = currentSlotIndex
+        setCaptureState('idle')
+    }
+    const continueAfterShotRef = useRef(continueAfterShot)
+    continueAfterShotRef.current = continueAfterShot
+    const retakeShotRef = useRef(retakeShot)
+    retakeShotRef.current = retakeShot
+    useEffect(() => {
+        if (captureState !== 'idle' || !cameraReady || autoShootRef.current === null) return
+        const idx = autoShootRef.current
+        autoShootRef.current = null
+        startCountdown(idx)
+    }, [captureState, cameraReady, startCountdown])
+
     // Check if all non-duplicate slots are filled
-    const allSlotsFilled = captureSlots.every(slot =>
+    // No frame (or a frame without slots): [].every() is true, which used to bounce to /photo-review and back forever
+    const noFrame = captureSlots.length === 0
+    const allSlotsFilled = !noFrame && captureSlots.every(slot =>
         photos.some(p => p.slotId === slot.id)
     )
 
@@ -966,6 +1003,13 @@ function CaptureSession(): JSX.Element {
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+            if (noFrame) {
+                if (e.key === '3') {
+                    e.preventDefault()
+                    navigate('/frames')
+                }
+                return
+            }
 
             if (captureState === 'idle') {
                 // While the cancel dialog is open it handles 1 / 3 itself (capture phase)
@@ -978,6 +1022,14 @@ function CaptureSession(): JSX.Element {
                 } else if (e.key === '3') {
                     e.preventDefault()
                     handleReady()
+                }
+            } else if (captureState === 'shotReview') {
+                if (e.key === '2') {
+                    e.preventDefault()
+                    retakeShotRef.current()
+                } else if (e.key === '3') {
+                    e.preventDefault()
+                    continueAfterShotRef.current()
                 }
             } else if (captureState === 'reviewPopup') {
                 const filledSlots = captureSlots.filter(slot =>
@@ -1000,7 +1052,7 @@ function CaptureSession(): JSX.Element {
         }
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [captureState, photos, captureSlots, reviewPhotoIndex, wideView])
+    }, [captureState, photos, captureSlots, reviewPhotoIndex, wideView, noFrame, navigate])
 
 
     // Navigate to processing
@@ -1081,13 +1133,20 @@ function CaptureSession(): JSX.Element {
     const captureCardTransform = `translate(${offsetX}px, ${offsetY}px) scaleX(${-1 * scaleXCardVal * cardZoom}) scaleY(${scaleYVal * cardZoom})`;
     const standardTransform = `translate(${offsetX}px, ${offsetY}px) scaleX(${-1 * scaleXStandardVal * zoomVal}) scaleY(${scaleYVal * zoomVal})`;
 
-    const shotNumber = Math.min(photos.length + 1, captureSlots.length)
+    // While the shot is up for review it is still that photo's number
+    const shotNumber = Math.min(photos.length + (captureState === 'shotReview' ? 0 : 1), captureSlots.length)
     const touch = useInputMode() === 'touch'
     useEmitOnChange(captureState, () => {
         if (captureState === 'countdown') emitMascot('countdown')
-        else if (captureState === 'preview') emitMascot('shot')
+        else if (captureState === 'preview' || captureState === 'shotReview') emitMascot('shot')
     })
-    useButtonHints(captureState !== 'idle' ? {}
+    useButtonHints(noFrame ? { 3: { label: 'Pilih frame', primary: true, onScreen: true } }
+        : captureState === 'shotReview' ? {
+            // Touch: tapping the picture is the retake, the sticker is the continue
+            2: { label: 'Foto ulang', onScreen: true },
+            3: { label: allSlotsFilled ? 'Lanjut' : 'Pose berikutnya', primary: true, onScreen: true }
+        }
+        : captureState !== 'idle' ? {}
         : {
             1: { label: 'Batalkan sesi', onScreen: true },
             2: { label: wideView ? 'Default view' : 'Wide view', onScreen: true },
@@ -1097,9 +1156,11 @@ function CaptureSession(): JSX.Element {
     useRailStatus(`Foto ${shotNumber}/${captureSlots.length}`)
     // Touch booth: a tap anywhere outside the controls takes the photo, through the same path as button 3
     const tapToShoot = touch && captureState === 'idle' && cameraReady && !isConfirmModalOpen && !isAdjustPanelOpen
+    // Retake mode 'afterShot': tapping the shot again retakes it (same path as button 2)
+    const tapToRetake = touch && captureState === 'shotReview' && !isConfirmModalOpen
 
     // Early return only after every hook above (rules of hooks)
-    if (!currentFrame) {
+    if (!currentFrame || noFrame) {
         return (
             <div className={styles.container}>
                 <div className={styles.noFrame}>
@@ -1117,8 +1178,8 @@ function CaptureSession(): JSX.Element {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={tapToShoot ? (e) => {
-                if (!(e.target as Element).closest('button, a, input, select, textarea, label')) pressKey(3)
+            onClick={tapToShoot || tapToRetake ? (e) => {
+                if (!(e.target as Element).closest('button, a, input, select, textarea, label')) pressKey(tapToShoot ? 3 : 2)
             } : undefined}
         >
             {/* Hidden canvas for webcam capture */}
@@ -1376,7 +1437,7 @@ function CaptureSession(): JSX.Element {
 
                     {/* Preview */}
                     <AnimatePresence>
-                        {captureState === 'preview' && lastCapturedImage && (
+                        {(captureState === 'preview' || captureState === 'shotReview') && lastCapturedImage && (
                             <motion.div
                                 className={styles.previewOverlay}
                                 initial={{ opacity: 0, scale: 0.9 }}
@@ -1395,12 +1456,29 @@ function CaptureSession(): JSX.Element {
                                             : {})
                                     }}
                                 />
-                                <div className={styles.previewBadge}>
-                                    Foto {captureSlots.findIndex(s => s.id === currentFrame.slots[currentSlotIndex]?.id) + 1} tersimpan
+                                <div className={`${styles.previewBadge} ${captureState === 'shotReview' ? styles.previewBadgeTop : ''}`}>
+                                    Foto {captureSlots.findIndex(s => s.id === currentFrame.slots[currentSlotIndex]?.id) + 1}
+                                    {captureState === 'shotReview' && touch ? ' · ketuk foto untuk ulangi' : ' tersimpan'}
                                 </div>
                             </motion.div>
                         )}
                     </AnimatePresence>
+                    {/* Retake mode 'afterShot': continue sticker over the shot (button 3 / tap) */}
+                    {captureState === 'shotReview' && (
+                        <div className={`${styles.readyButtonContainer} ${styles.shotReviewBar}`}>
+                            <button className={styles.readyButton} onClick={() => pressKey(3)}>
+                                {touch ? (
+                                    <span>{allSlotsFilled ? 'Lanjut' : 'Lanjut ke pose berikutnya'}</span>
+                                ) : (
+                                    <>
+                                        <span>Tekan</span>
+                                        <span className={styles.readyKey}>3</span>
+                                        <span>{allSlotsFilled ? 'untuk lanjut' : 'untuk pose berikutnya'}</span>
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    )}
                     {/* Ready Button — sticker overlaid on the bottom of the preview */}
                     {captureState === 'idle' && cameraReady && (
                         <div className={styles.readyButtonContainer}>

@@ -11,7 +11,7 @@ import { mkdir, readdir } from 'fs/promises'
 import { app } from 'electron'
 import { CameraHandler } from './CameraHandler'
 import { CameraDevice, CaptureResult } from '@shared/types'
-import { CANON_ISO, CANON_SHUTTER, DEFAULT_EXPOSURE_PRESETS } from '@shared/canonExposure'
+import { CANON_AV, CANON_ISO, CANON_SHUTTER, DEFAULT_EXPOSURE_PRESETS } from '@shared/canonExposure'
 import { configService } from '../services/ConfigService'
 
 const execAsync = promisify(exec)
@@ -707,12 +707,12 @@ try {
     // Camera Settings API
     // ══════════════════════════════════════════════════════════
 
-    /** ISO/shutter by label ('3200', '1/100') through the running helper. False if the body refuses (e.g. dial not on M). */
-    private setExposureProp(property: 'iso' | 'shutterspeed', label: string): Promise<boolean> {
-        const code = (property === 'iso' ? CANON_ISO : CANON_SHUTTER)[label]
+    /** ISO/shutter/aperture by label ('3200', '1/100', '4') through the running helper. False if the body refuses (e.g. dial not on M). */
+    private setExposureProp(property: 'iso' | 'shutterspeed' | 'aperture', label: string): Promise<boolean> {
+        const code = (property === 'iso' ? CANON_ISO : property === 'aperture' ? CANON_AV : CANON_SHUTTER)[label]
         const helper = this.helperProcess
         if (code === undefined || !helper || !this.connected) return Promise.resolve(false)
-        const name = property === 'iso' ? 'iso' : 'tv'
+        const name = property === 'iso' ? 'iso' : property === 'aperture' ? 'av' : 'tv'
 
         return new Promise<boolean>((resolve) => {
             const finish = (ok: boolean) => {
@@ -740,7 +740,8 @@ try {
         const preset = exposurePresets?.[exposurePreset] ?? DEFAULT_EXPOSURE_PRESETS[exposurePreset]
         const iso = await this.setExposureProp('iso', preset.iso)
         const shutter = await this.setExposureProp('shutterspeed', preset.shutter)
-        console.log(`[CanonEDSDK] Exposure ${exposurePreset}: ISO ${preset.iso} ${iso ? 'ok' : 'FAILED'}, ${preset.shutter} ${shutter ? 'ok' : 'FAILED'}`)
+        const av = preset.aperture ? await this.setExposureProp('aperture', preset.aperture) : true
+        console.log(`[CanonEDSDK] Exposure ${exposurePreset}: ISO ${preset.iso} ${iso ? 'ok' : 'FAILED'}, ${preset.shutter} ${shutter ? 'ok' : 'FAILED'}, f/${preset.aperture || 'camera'} ${av ? 'ok' : 'FAILED'}`)
     }
 
     /**
@@ -754,7 +755,7 @@ try {
             this.helperProcess.stdin?.write(`SET_ASPECT ${parseInt(value, 10)}\n`)
             return true
         }
-        if (property === 'iso' || property === 'shutterspeed') return this.setExposureProp(property, value)
+        if (property === 'iso' || property === 'shutterspeed' || property === 'aperture') return this.setExposureProp(property, value)
         try {
             const result = await this.runPowerShell(`
 ${this.getEdsdkPreamble()}

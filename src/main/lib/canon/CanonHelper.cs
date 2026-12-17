@@ -233,7 +233,7 @@ namespace CanonHelper
             }
         }
 
-        // "SET_PROP <iso|tv> <edsdk code>" through this session (a second EDSDK session would lock the camera).
+        // "SET_PROP <iso|tv|av> <edsdk code>" through this session (a second EDSDK session would lock the camera).
         // Reports with WARNING, not ERROR: a capture waiting on stdout must not read this as its own failure.
         // Tv only works in M/Tv on the dial; the body can also be briefly busy, hence the retries.
         private static void HandleSetProp(string arg)
@@ -244,6 +244,7 @@ namespace CanonHelper
             uint prop;
             if (parts[0].Equals("iso", StringComparison.OrdinalIgnoreCase)) prop = kEdsPropID_ISOSpeed;
             else if (parts[0].Equals("tv", StringComparison.OrdinalIgnoreCase)) prop = kEdsPropID_Tv;
+            else if (parts[0].Equals("av", StringComparison.OrdinalIgnoreCase)) prop = kEdsPropID_Av;
             else return;
 
             string lastError = "";
@@ -444,38 +445,65 @@ namespace CanonHelper
         }
 
         // Stops live view for a shot; returns whether it was running (pass to ResumeLiveView).
+        // No fixed settle sleep here: callers snapshot the card first (that takes time anyway), then
+        // SettleAfterLiveViewStop() tops it up to a short minimum. Device Busy after that is retried by
+        // PressShutterNoAf. (Was 100 ms + 600 ms of sleep before every shot.)
+        private static readonly System.Diagnostics.Stopwatch _lvStoppedAt = new System.Diagnostics.Stopwatch();
+        private const int kLiveViewSettleMs = 200;
+
         private static bool SuspendLiveView()
         {
-            bool wasLiveViewRunning = false;
             lock (_cameraLock)
             {
-                wasLiveViewRunning = _liveViewRunning;
-            }
-            if (!wasLiveViewRunning) return false;
-
-            lock (_cameraLock)
-            {
+                if (!_liveViewRunning) return false;
                 _liveViewRunning = false;
                 if (_liveViewTimer != null)
                 {
                     _liveViewTimer.Stop();
                 }
-            }
-
-            Thread.Sleep(100);
-
-            lock (_cameraLock)
-            {
                 try
                 {
                     _camera.StopLiveView();
                 }
                 catch {}
+                _lvStoppedAt.Restart();
             }
-
-            // Settle time for cermin DSLR turun
-            Thread.Sleep(600);
             return true;
+        }
+
+        private static void SettleAfterLiveViewStop(bool wasLiveViewRunning)
+        {
+            if (!wasLiveViewRunning) return;
+            long left = kLiveViewSettleMs - _lvStoppedAt.ElapsedMilliseconds;
+            if (left > 0) Thread.Sleep((int)left);
+        }
+
+        // Full shutter press without AF (what dslrBooth's CapturePhotoNoAf does). Device Busy (body still
+        // leaving live view or finishing the live photo clip) is retried, so the shot fires the moment the
+        // camera is ready instead of after a fixed worst-case wait.
+        private static bool PressShutterNoAf()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            uint err;
+            int busy = 0;
+            while (true)
+            {
+                err = EdsSendCommand_Pin(_cameraRef, kEdsCameraCommand_PressShutterButton, kEdsShutterButton_CompletelyNonAF);
+                if (err != EDS_ERR_DEVICE_BUSY || sw.ElapsedMilliseconds > 4000) break;
+                busy++;
+                EdsGetEvent_Pin();
+                Thread.Sleep(40);
+            }
+            EdsSendCommand_Pin(_cameraRef, kEdsCameraCommand_PressShutterButton, kEdsShutterButton_Off);
+            if (busy > 0) Console.WriteLine("INFO:Shutter waited " + sw.ElapsedMilliseconds + " ms for Device Busy (" + busy + " retries)");
+            if (err != 0) Console.WriteLine("WARNING:Shutter press err=0x" + err.ToString("X"));
+            return err == 0;
+        }
+
+        private static bool IsStillImage(string name)
+        {
+            string n = name.ToUpperInvariant();
+            return n.EndsWith(".JPG") || n.EndsWith(".JPEG") || n.EndsWith(".CR3") || n.EndsWith(".CR2") || n.EndsWith(".HIF");
         }
 
         private static void ResumeLiveView(bool wasLiveViewRunning)
@@ -517,6 +545,7 @@ namespace CanonHelper
                 {
                     var knownFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     CollectFiles(_cameraRef, "", knownFiles, null);
+                    SettleAfterLiveViewStop(wasLiveViewRunning);
 
                     try { _camera.SetProperty(kEdsPropID_DriveMode, 4); driveSet = true; Console.WriteLine("STATUS:BURST_DRIVE:high"); }
                     catch
@@ -601,6 +630,8 @@ namespace CanonHelper
         private static void HandleCapture(string outputPath)
         {
             bool wasLiveViewRunning = false;
+            var t = System.Diagnostics.Stopwatch.StartNew();
+            long tShutter = -1, tFile = -1;
 
             try
             {
@@ -613,55 +644,63 @@ namespace CanonHelper
                     // e.g. leftover IMG_9219 from another camera don't hide the new shot)
                     var knownFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     CollectFiles(_cameraRef, "", knownFiles, null);
+                    SettleAfterLiveViewStop(wasLiveViewRunning);
 
-                    // 2. Trigger shutter
-                    try
+                    // 2. Trigger shutter (no AF: AF hunting in a dim booth was a multi-second, random delay)
+                    if (!PressShutterNoAf())
                     {
-                        _camera.TakePictureNoAf();
+                        try
+                        {
+                            _camera.TakePictureNoAf();
+                        }
+                        catch
+                        {
+                            _camera.TakePicture();
+                        }
                     }
-                    catch
-                    {
-                        _camera.TakePicture();
-                    }
+                    tShutter = t.ElapsedMilliseconds;
 
                     // 3. Poll for new photo on camera memory card
-                    ulong currentNewestSize = 0;
-                    IntPtr currentNewestRef = IntPtr.Zero;
-                    bool found = false;
+                    NewFile chosen = null;
+                    List<NewFile> shotFiles = null;
 
-                    for (int attempt = 0; attempt < 50; attempt++)
+                    for (int attempt = 0; attempt < 100; attempt++)
                     {
                         EdsGetEvent_Pin();
-                        Thread.Sleep(200);
+                        Thread.Sleep(100);
 
                         var newFiles = new List<NewFile>();
                         CollectFiles(_cameraRef, "", null, newFiles);
                         NewFile pick = null;
+                        var mine = new List<NewFile>();
                         foreach (var f in newFiles)
                         {
-                            if (knownFiles.Contains(f.Key)) continue;
+                            // Stills only: the live photo clip may land on the card during this shot
+                            if (knownFiles.Contains(f.Key) || !IsStillImage(f.Name)) continue;
+                            mine.Add(f);
                             // Prefer JPG when camera writes RAW+JPG
                             if (pick == null || f.Name.EndsWith(".JPG", StringComparison.OrdinalIgnoreCase)) pick = f;
                         }
 
                         if (pick != null)
                         {
-                            currentNewestSize = pick.Size;
-                            currentNewestRef = pick.Ref;
-                            found = true;
+                            chosen = pick;
+                            shotFiles = mine;
                             break;
                         }
                     }
+                    tFile = t.ElapsedMilliseconds;
 
-                    if (found)
+                    if (chosen != null)
                     {
                         // 4. Download file
-                        uint err = DownloadFile(currentNewestRef, currentNewestSize, outputPath);
+                        uint err = DownloadFile(chosen.Ref, chosen.Size, outputPath);
                         if (err == 0)
                         {
+                            Console.WriteLine("INFO:CAPTURE_TIMING shutter=" + tShutter + "ms file=" + tFile + "ms done=" + t.ElapsedMilliseconds + "ms lv=" + wasLiveViewRunning);
                             Console.WriteLine("SUCCESS:" + outputPath);
-                            // 5. Clean up card
-                            EdsDeleteDirectoryItem(currentNewestRef);
+                            // 5. Clean up card (RAW sibling too, or the card fills up and every snapshot gets slower)
+                            foreach (var f in shotFiles) EdsDeleteDirectoryItem(f.Ref);
                         }
                         else
                         {
@@ -686,8 +725,8 @@ namespace CanonHelper
         }
 
         // ── Live photo recorded by the camera itself (movie to SD card, clean sensor video) ──
-        // REC_START: movie mode + record. REC_STOP: stop, locate the clip, back to stills (fast, so the
-        // shutter follows the countdown). REC_FETCH <path>: download + delete the clip after the shot.
+        // REC_START: movie mode + record. REC_STOP: stop + back to stills at once (so the shutter follows the
+        // countdown; the clip is located later). REC_FETCH <path>: find, download + delete the clip after the shot.
         private static HashSet<string> _recKnownFiles = null;
         private static NewFile _recPending = null;
 
@@ -732,40 +771,30 @@ namespace CanonHelper
             }
         }
 
+        // Stops recording and goes straight back to stills: the clip is located after the shot, in
+        // REC_FETCH (waiting for the card write here delayed the shutter by up to several seconds).
         private static void HandleRecStop()
         {
             lock (_cameraLock)
             {
                 try
                 {
+                    var t = System.Diagnostics.Stopwatch.StartNew();
                     uint err = SetRecord(0);
                     if (err != 0) Console.WriteLine("WARNING:Record stop err=0x" + err.ToString("X"));
 
-                    // Wait for the clip to be finalised on the card
-                    for (int attempt = 0; attempt < 60 && _recPending == null; attempt++)
+                    // Busy while the body closes the movie: retry instead of a fixed wait
+                    for (int i = 0; i < 40; i++)
                     {
+                        err = EdsSendCommand_Pin(_cameraRef, kEdsCameraCommand_MovieSelectSwOFF, 0);
+                        if (err != EDS_ERR_DEVICE_BUSY) break;
                         EdsGetEvent_Pin();
-                        Thread.Sleep(150);
-                        var files = new List<NewFile>();
-                        CollectFiles(_cameraRef, "", null, files);
-                        foreach (var f in files)
-                        {
-                            if (_recKnownFiles != null && _recKnownFiles.Contains(f.Key)) continue;
-                            if (f.Name.EndsWith(".MP4", StringComparison.OrdinalIgnoreCase) || f.Name.EndsWith(".MOV", StringComparison.OrdinalIgnoreCase))
-                            {
-                                _recPending = f;
-                                break;
-                            }
-                        }
+                        Thread.Sleep(50);
                     }
-
-                    err = EdsSendCommand_Pin(_cameraRef, kEdsCameraCommand_MovieSelectSwOFF, 0);
                     if (err != 0) Console.WriteLine("WARNING:MovieSelectSwOFF err=0x" + err.ToString("X"));
-                    Thread.Sleep(400);
                     EdsGetEvent_Pin();
-
-                    if (_recPending != null) Console.WriteLine("STATUS:REC_STOPPED:" + _recPending.Name);
-                    else Console.WriteLine("ERROR:REC_STOP no clip found on card");
+                    _recStopped = true;
+                    Console.WriteLine("STATUS:REC_STOPPED (" + t.ElapsedMilliseconds + "ms)");
                 }
                 catch (Exception ex)
                 {
@@ -774,19 +803,40 @@ namespace CanonHelper
             }
         }
 
+        private static bool _recStopped = false;
+
         private static void HandleRecFetch(string outputPath)
         {
             lock (_cameraLock)
             {
                 var clip = _recPending;
                 _recPending = null;
-                if (clip == null)
-                {
-                    Console.WriteLine("ERROR:REC_FETCH no pending clip");
-                    return;
-                }
                 try
                 {
+                    // Find the clip written since REC_START (the card write finishes during/after the shot)
+                    for (int attempt = 0; clip == null && _recStopped && attempt < 100; attempt++)
+                    {
+                        EdsGetEvent_Pin();
+                        var files = new List<NewFile>();
+                        CollectFiles(_cameraRef, "", null, files);
+                        foreach (var f in files)
+                        {
+                            if (_recKnownFiles != null && _recKnownFiles.Contains(f.Key)) continue;
+                            if (f.Name.EndsWith(".MP4", StringComparison.OrdinalIgnoreCase) || f.Name.EndsWith(".MOV", StringComparison.OrdinalIgnoreCase))
+                            {
+                                clip = f;
+                                break;
+                            }
+                        }
+                        if (clip == null) Thread.Sleep(150);
+                    }
+                    _recStopped = false;
+                    if (clip == null)
+                    {
+                        Console.WriteLine("ERROR:REC_FETCH no clip found on card");
+                        return;
+                    }
+
                     uint err = DownloadFile(clip.Ref, clip.Size, outputPath);
                     if (err == 0)
                     {
@@ -1010,9 +1060,11 @@ namespace CanonHelper
         private static extern uint EdsSetPropertyData_Pin(IntPtr inRef, uint inPropertyID, int inParam, int inPropertySize, ref uint inPropertyData);
         private const uint kEdsCameraCommand_PressShutterButton = 0x00000004;
         private const int kEdsShutterButton_Off = 0;
+        private const uint EDS_ERR_DEVICE_BUSY = 0x00000081;
         private const int kEdsShutterButton_CompletelyNonAF = 0x00010003;
         private const uint kEdsPropID_DriveMode = 0x00000401; // 0 single, 1 continuous, 4 high-speed continuous
         private const uint kEdsPropID_ISOSpeed = 0x00000402;
+        private const uint kEdsPropID_Av = 0x00000405;
         private const uint kEdsPropID_Tv = 0x00000406;
 
         [System.Runtime.InteropServices.DllImport("EDSDK.dll", EntryPoint = "EdsSendCommand")]

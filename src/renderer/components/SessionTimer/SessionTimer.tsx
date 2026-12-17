@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import styles from './SessionTimer.module.css'
 
@@ -15,6 +15,7 @@ export function SessionTimer({ duration, onTimeout, enabled, label = 'Session', 
     const [timeLeft, setTimeLeft] = useState(duration)
     const [isWarning, setIsWarning] = useState(false)
     const onTimeoutRef = useRef(onTimeout)
+    const leftRef = useRef(duration)
 
     // Update ref when onTimeout changes
     useEffect(() => {
@@ -23,6 +24,7 @@ export function SessionTimer({ duration, onTimeout, enabled, label = 'Session', 
 
     // Reset timer when duration changes
     useEffect(() => {
+        leftRef.current = duration
         setTimeLeft(duration)
     }, [duration])
 
@@ -31,14 +33,13 @@ export function SessionTimer({ duration, onTimeout, enabled, label = 'Session', 
         if (!enabled) return
 
         const interval = setInterval(() => {
-            setTimeLeft(prev => {
-                if (prev <= 1) {
-                    clearInterval(interval)
-                    onTimeoutRef.current()
-                    return 0
-                }
-                return prev - 1
-            })
+            // onTimeout stays out of the state updater: React may run an updater twice
+            leftRef.current = Math.max(0, leftRef.current - 1)
+            setTimeLeft(leftRef.current)
+            if (leftRef.current === 0) {
+                clearInterval(interval)
+                onTimeoutRef.current()
+            }
         }, 1000)
 
         return () => clearInterval(interval)
@@ -50,11 +51,6 @@ export function SessionTimer({ duration, onTimeout, enabled, label = 'Session', 
         setIsWarning(timeLeft <= warnAt && timeLeft > 0)
     }, [timeLeft, warnAt])
     const isUrgent = timeLeft <= 10 && timeLeft > 0
-
-    // Reset timer function (can be called from parent via ref if needed)
-    const resetTimer = useCallback(() => {
-        setTimeLeft(duration)
-    }, [duration])
 
     // Format time as MM:SS
     const formatTime = (seconds: number): string => {

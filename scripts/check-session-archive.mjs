@@ -1,14 +1,11 @@
 // Self-check for the session archive behind Loket "Belum dicetak": node scripts/check-session-archive.mjs
-import { buildSync } from 'esbuild'
-import { createRequire } from 'module'
+import { loadTs } from './bundle-ts.mjs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import assert from 'assert'
 
-const bundle = join('node_modules', '.cache', 'session-archive-check.cjs')
-buildSync({ entryPoints: ['src/main/services/SessionArchive.ts'], bundle: true, platform: 'node', external: ['electron'], outfile: bundle, logLevel: 'error' })
-const { listLocalStrips, listBoothStrips, saveBoothStrip } = createRequire(import.meta.url)(join(process.cwd(), bundle))
+const { listLocalStrips, listBoothStrips, saveBoothStrip } = await loadTs('src/main/services/SessionArchive.ts', 'session-archive-check')
 
 const dir = mkdtempSync(join(tmpdir(), 'sebooth-archive-'))
 try {

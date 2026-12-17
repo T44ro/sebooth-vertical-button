@@ -252,7 +252,11 @@ const api = {
             height: number
             format: string
         }>> =>
-            ipcRenderer.invoke('image:metadata', imagePath)
+            ipcRenderer.invoke('image:metadata', imagePath),
+
+        // Print-quality slot image (Lanczos resize + light sharpen, as dslrBooth does) as a JPEG data URL
+        prepareSlot: (options: { src: string; width: number; height: number }): Promise<APIResponse<string>> =>
+            ipcRenderer.invoke('image:prepare-slot', options)
     },
 
     // Email APIs
@@ -268,15 +272,6 @@ const api = {
 
         isConfigured: (): Promise<boolean> =>
             ipcRenderer.invoke('email:is-configured')
-    },
-
-    // Drive APIs
-    drive: {
-        uploadSession: (params: {
-            sessionId: string
-            files: { path: string; filename: string; mimeType: string }[]
-        }): Promise<{ success: boolean; error?: string; folderUrl?: string; folderId?: string; files?: { filename: string; url: string; id: string }[] }> =>
-            ipcRenderer.invoke('drive:upload-session', params)
     },
 
     // Cloud APIs

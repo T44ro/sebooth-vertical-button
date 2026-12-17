@@ -48,10 +48,10 @@ const ReviewSession: React.FC = () => {
     const carouselRef = useRef<HTMLDivElement>(null)
     const workspaceHeight = useElementHeight(carouselRef)
 
-    // Redirect to capture if session is missing
+    // No session: home (/capture would start a new unpaid one). No photos yet: back to the camera.
     useEffect(() => {
         if (!currentSession || photos.length === 0) {
-            navigate('/capture')
+            navigate(currentSession ? '/capture' : '/')
         }
     }, [currentSession, photos, navigate])
 

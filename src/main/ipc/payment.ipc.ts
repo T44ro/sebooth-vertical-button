@@ -258,7 +258,8 @@ export function registerPaymentHandlers(ipcMain: IpcMain): void {
                 callback_url: 'https://doku.com'
             },
             payment: {
-                payment_due_date: 60,
+                // Minutes. Same as the page: a QR that outlives it takes money for a session that cannot start
+                payment_due_date: Math.max(1, Math.ceil((config.paymentTimeout || 300) / 60)),
                 payment_method_types: ['QRIS']
             }
         }

@@ -69,6 +69,7 @@ function SharingPage(): JSX.Element {
         navigate('/printing', { state: { printQuantity: quantity } })
     }
 
+    // Never awaited by the buttons: offline it retries for up to 47 s and the booth would look frozen
     const sendSessionCompleted = async () => {
         if (config.queueEnabled && config.queueEventId && activeTicketNumber) {
             try {
@@ -85,8 +86,8 @@ function SharingPage(): JSX.Element {
         }
     }
 
-    const handleConfirmBackHome = async () => {
-        await sendSessionCompleted()
+    const handleConfirmBackHome = () => {
+        sendSessionCompleted()
         endSession()
         if (config.queueEnabled && config.queueEventId) {
             resetQueue()
@@ -96,8 +97,8 @@ function SharingPage(): JSX.Element {
         }
     }
 
-    const handleHome = async () => {
-        await sendSessionCompleted()
+    const handleHome = () => {
+        sendSessionCompleted()
         endSession()
         if (config.queueEnabled && config.queueEventId) {
             resetQueue()

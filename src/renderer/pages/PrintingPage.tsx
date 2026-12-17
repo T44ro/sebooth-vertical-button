@@ -35,16 +35,12 @@ function PrintingPage(): JSX.Element {
         }
         // Send session_completed webhook if in queue mode
         if (config.queueEnabled && config.queueEventId && activeTicketNumber) {
-            try {
-                await (window as any).api.queue.sendSessionCompleted({
-                    event_id: config.queueEventId,
-                    ticket_number: activeTicketNumber,
-                    session_id: currentSession?.id
-                })
-                console.log('[PrintingPage] session_completed webhook sent')
-            } catch (err) {
-                console.error('[PrintingPage] session_completed webhook failed:', err)
-            }
+            // Not awaited: offline it retries for up to 47 s and the booth would look frozen
+            ;(window as any).api.queue.sendSessionCompleted({
+                event_id: config.queueEventId,
+                ticket_number: activeTicketNumber,
+                session_id: currentSession?.id
+            }).catch((err: unknown) => console.error('[PrintingPage] session_completed webhook failed:', err))
             resetQueue()
         }
         endSession()
@@ -198,8 +194,7 @@ function PrintingPage(): JSX.Element {
                 setError(result.error || 'Gagal mencetak')
                 // If print fails, wait a bit so user can read the error, then go home
                 setTimeout(() => {
-                    endSession()
-                    navigate('/')
+                    sendSessionCompletedAndGoHome(false)
                 }, 5000)
             } else {
                 // Success! Mark as completed and go home

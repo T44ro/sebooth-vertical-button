@@ -729,3 +729,13 @@
 .progressChip:active {
     transform: none;
 }
+
+/* Retake mode 'afterShot': continue sticker above the shot, badge moves to the top */
+.shotReviewBar {
+    z-index: 30;
+}
+
+.previewBadgeTop {
+    top: 24px;
+    bottom: auto;
+}

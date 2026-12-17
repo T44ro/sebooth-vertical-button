@@ -1,17 +1,14 @@
 // Self-check for flipbook page order: node scripts/check-flipbook.mjs [outDir]
 // Simulates the operator: strips in print order → one horizontal cut → bottom pile behind top pile.
 // With outDir, also renders sample sheets from generated dummy frames.
-import { buildSync } from 'esbuild'
 import { createRequire } from 'module'
+import { loadTs } from './bundle-ts.mjs'
 import { join } from 'path'
 import { mkdirSync } from 'fs'
 import assert from 'assert'
 
-const bundle = join('node_modules', '.cache', 'flipbook-check.cjs') // inside node_modules so `sharp` resolves
-
-buildSync({ entryPoints: ['src/main/services/FlipbookSheets.ts'], bundle: true, platform: 'node', external: ['sharp'], outfile: bundle, logLevel: 'error' })
 const require = createRequire(import.meta.url)
-const { flipbookPageAt, sampleEvenly, buildFlipbookSheets } = require(join(process.cwd(), bundle))
+const { flipbookPageAt, sampleEvenly, buildFlipbookSheets } = await loadTs('src/main/services/FlipbookSheets.ts', 'flipbook-check')
 
 for (const sheets of [1, 2, 6, 10]) {
     const strips = []

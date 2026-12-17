@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
 import crypto from 'crypto';
+import { writeFileAtomic } from '../lib/atomicWrite';
 
 export interface QueuedUpload {
   id: string;
@@ -44,7 +45,7 @@ export class UploadQueueService {
 
   private saveQueue() {
     try {
-        fs.writeFileSync(this.queueFilePath, JSON.stringify(this.queue, null, 2));
+        writeFileAtomic(this.queueFilePath, JSON.stringify(this.queue, null, 2));
     } catch (e) {
         console.error('[UploadQueue] Failed to save offline queue:', e);
     }

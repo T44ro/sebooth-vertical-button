@@ -26,6 +26,22 @@ export const loadImage = (src: string): Promise<HTMLImageElement> => {
     })
 }
 
+/**
+ * Same picture, resampled in main (Lanczos3 + light sharpen, like dslrBooth) to the size it is drawn at.
+ * A canvas downscale of a 26 MP camera file straight into a ~600 px slot prints soft and noisy.
+ * Falls back to the original image if the IPC is missing or fails.
+ */
+const printReady = async (src: string, img: HTMLImageElement, width: number, height: number): Promise<HTMLImageElement> => {
+    try {
+        if (img.naturalWidth <= width * 1.05 && img.naturalHeight <= height * 1.05) return img
+        const res = await (window as any).api?.image?.prepareSlot?.({ src, width, height })
+        if (res?.success && res.data) return await loadImage(res.data)
+    } catch (err) {
+        console.warn('[composite] prepareSlot failed, using the original photo:', err)
+    }
+    return img
+}
+
 const resolveSourceSlotId = (frame: FrameConfig, slot: PhotoSlot): string => {
     if (!slot.duplicateOfSlotId) return slot.id
     const sourceSlot = frame.slots.find(s => s.id === slot.duplicateOfSlotId)
@@ -113,6 +129,8 @@ export const buildComposite = async (params: {
     ctx.fillRect(0, 0, canvas.width, canvas.height)
 
     const filterStr = FILTER_CSS[filter] || 'none'
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
 
     for (const slot of frame.slots) {
         const photo = getPhotoForSlot(frame, photos, slot)
@@ -154,7 +172,8 @@ export const buildComposite = async (params: {
             }
             ctx.scale(scale, scale)
 
-            ctx.drawImage(img, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight)
+            const sized = await printReady(photo.imagePath, img, Math.ceil(drawWidth * scale), Math.ceil(drawHeight * scale))
+            ctx.drawImage(sized, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight)
             ctx.restore()
         } catch (err) {
             console.error('Failed to load photo:', err)
@@ -193,7 +212,9 @@ export const buildComposite = async (params: {
     const activeQrSlots = getQRSlots(frame)
     if (activeQrSlots.length > 0 && qrUrl) {
         try {
-            const qrDataUrl = await QRCode.toDataURL(qrUrl, { margin: 1 })
+            // Render the QR at slot size: the default (~120px) stretched into the slot prints blurry
+            const qrPx = Math.round(Math.max(...activeQrSlots.map(s => Math.max(s.width, s.height))))
+            const qrDataUrl = await QRCode.toDataURL(qrUrl, { margin: 1, width: qrPx })
             const qrImg = await loadImage(qrDataUrl)
             for (const qrSlot of activeQrSlots) {
                 if (!qrSlot.enabled) continue
@@ -220,8 +241,14 @@ export const buildGifFrames = async (frame: FrameConfig, photos: CapturedPhoto[]
     gctx.imageSmoothingEnabled = true
     gctx.imageSmoothingQuality = 'high'
     const framesBase64: string[] = []
+    // Strip order, not capture order: a photo moved to another slot (swap) moves in the GIF too
+    const slotOrder = (p: CapturedPhoto) => {
+        const i = frame.slots.findIndex(s => s.id === p.slotId)
+        return i === -1 ? Number.MAX_SAFE_INTEGER : i
+    }
+    const ordered = [...photos].sort((a, b) => slotOrder(a) - slotOrder(b))
 
-    for (const photo of photos) {
+    for (const photo of ordered) {
         const img = await loadImage(photo.imagePath)
         const imgAspect = img.width / img.height
         const canvasAspect = gifCanvas.width / gifCanvas.height
@@ -249,7 +276,8 @@ export const buildGifFrames = async (frame: FrameConfig, photos: CapturedPhoto[]
             gctx.translate(panX, panY)
         }
         gctx.scale(scale, scale)
-        gctx.drawImage(img, -dw / 2, -dh / 2, dw, dh)
+        const sized = await printReady(photo.imagePath, img, Math.ceil(dw * scale), Math.ceil(dh * scale))
+        gctx.drawImage(sized, -dw / 2, -dh / 2, dw, dh)
         gctx.restore()
         framesBase64.push(gifCanvas.toDataURL('image/jpeg', 0.95))
     }

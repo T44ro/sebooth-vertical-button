@@ -73,23 +73,16 @@ export function registerPrinterHandlers(ipcMain: IpcMain): void {
         _,
         options: { printerName: string; data: string; copies: number; sessionId?: string; options?: any }
     ): Promise<APIResponse<PrintResult>> => {
-        console.log('[IPC] printer:print-with-options called with options:', options)
-        console.log('[IPC] options type:', typeof options)
-        console.log('[IPC] options keys:', Object.keys(options || {}))
-        
         try {
             const { printerName, data, copies } = options
-            console.log('[IPC] destructured - printerName:', printerName, 'data length:', data?.length, 'copies:', copies)
-            
+
             // Save base64 data to temp file
             const base64Data = data.replace(/^data:image\/jpeg;base64,/, '')
-            console.log('[IPC] base64Data length after strip:', base64Data.length)
             const buffer = Buffer.from(base64Data, 'base64')
-            console.log('[IPC] buffer length:', buffer.length)
             const tempDir = os.tmpdir()
             const tempFilePath = path.join(tempDir, `print_${Date.now()}.jpg`)
             fs.writeFileSync(tempFilePath, buffer)
-            console.log('[IPC] Saved base64 data to temp file: ${tempFilePath}, file size:', fs.statSync(tempFilePath).size)
+            console.log(`[IPC] Print image saved to ${tempFilePath} (${buffer.length} bytes), printer: ${printerName}, copies: ${copies}`)
             
             const sessionId = options.sessionId || 'printing_page'
             const config = configService.getConfig()

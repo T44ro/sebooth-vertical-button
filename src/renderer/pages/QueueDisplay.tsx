@@ -104,18 +104,19 @@ function QueueDisplay(): JSX.Element {
                 return
             }
 
+            // skipTicket stays out of the state updater: React may run an updater twice, skipping two customers
+            let left = currentTicket.expires_at
+                ? Math.floor((new Date(currentTicket.expires_at).getTime() - Date.now()) / 1000)
+                : TICKET_TIMEOUT_SEC
             ticketTimerRef.current = setInterval(() => {
-                setTicketTimeRemaining(prev => {
-                    const newTime = prev - 1
-                    if (newTime <= 0) {
-                        if (ticketTimerRef.current) clearInterval(ticketTimerRef.current)
-                        console.log('[QueueDisplay] Ticket timeout — auto-skipping')
-                        const windowApi = (window as any).api
-                        windowApi.queue.skipTicket({ eventId: config.queueEventId, ticketId: currentTicket.id })
-                        return 0
-                    }
-                    return newTime
-                })
+                left -= 1
+                setTicketTimeRemaining(Math.max(0, left))
+                if (left <= 0) {
+                    if (ticketTimerRef.current) clearInterval(ticketTimerRef.current)
+                    console.log('[QueueDisplay] Ticket timeout — auto-skipping')
+                    const windowApi = (window as any).api
+                    windowApi.queue.skipTicket({ eventId: config.queueEventId, ticketId: currentTicket.id })
+                }
             }, 1000)
 
             return () => {
@@ -129,16 +130,12 @@ function QueueDisplay(): JSX.Element {
         if (showQR) {
             setQrCountdown(QR_DISPLAY_SEC)
 
+            let left = QR_DISPLAY_SEC
             qrTimerRef.current = setInterval(() => {
-                setQrCountdown(prev => {
-                    if (prev <= 1) {
-                        if (qrTimerRef.current) clearInterval(qrTimerRef.current)
-                        // Auto-dismiss QR and proceed to frames
-                        handleQRDismiss()
-                        return 0
-                    }
-                    return prev - 1
-                })
+                left -= 1
+                setQrCountdown(left)
+                // Auto-dismiss QR and proceed to frames (clears this timer)
+                if (left <= 0) handleQRDismiss()
             }, 1000)
 
             return () => {
@@ -180,40 +177,36 @@ function QueueDisplay(): JSX.Element {
                 } else {
                     // If token generation fails, proceed directly to frames
                     console.warn('[QueueDisplay] Token generation failed, proceeding without QR')
-                    await handleQRDismiss() // Changed to call handleQRDismiss to ensure webhook fires
+                    handleQRDismiss() // Changed to call handleQRDismiss to ensure webhook fires
                 }
             } else {
-                await handleQRDismiss() // Changed to call handleQRDismiss
+                handleQRDismiss() // Changed to call handleQRDismiss
             }
         } catch (error) {
             console.error('[QueueDisplay] Failed to start session:', error)
             // Still proceed to frames even if webhook fails
-            await handleQRDismiss() // Changed to call handleQRDismiss
+            handleQRDismiss() // Changed to call handleQRDismiss
         } finally {
             setIsStartingSession(false)
         }
     }
 
-    const handleQRDismiss = async () => {
+    // session_started is never awaited: offline it retries for up to 47 s while every press would start another session
+    const sendSessionStarted = () => {
+        if (!currentTicket || !config.queueEventId) return
+        ;(window as any).api.queue.sendSessionStarted({
+            event_id: config.queueEventId,
+            ticket_number: currentTicket.queue_number
+        }).catch((e: unknown) => console.error('[QueueDisplay] session_started webhook failed:', e))
+    }
+
+    const handleQRDismiss = () => {
         setShowQR(false)
         setQrUrl(null)
         if (qrTimerRef.current) clearInterval(qrTimerRef.current)
 
-        const windowApi = (window as any).api
-        try {
-            // Send session_started webhook NOW, after QR is dismissed
-            if (currentTicket && config.queueEventId) {
-                await windowApi.queue.sendSessionStarted({
-                    event_id: config.queueEventId,
-                    ticket_number: currentTicket.queue_number
-                })
-                console.log('[QueueDisplay] session_started webhook sent after QR dismiss')
-            }
-        } catch (e) {
-            console.error('[QueueDisplay] Failed to send webhook on dismiss:', e)
-        }
-
-        navigate(startRoute(config.concertMode))
+        sendSessionStarted()
+        navigate(startRoute(config.concertMode, config.skipTutorial))
     }
 
     // ── Auto-dismiss QR when scanned successfully ──
@@ -225,20 +218,8 @@ function QueueDisplay(): JSX.Element {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [showQR, currentTicket?.status])
 
-    const handleFallbackStart = async () => {
-        const windowApi = (window as any).api
-        try {
-            // Send session_started webhook if there's an active ticket
-            if (currentTicket && config.queueEventId) {
-                await windowApi.queue.sendSessionStarted({
-                    event_id: config.queueEventId,
-                    ticket_number: currentTicket.queue_number
-                })
-                console.log('[QueueDisplay] session_started webhook sent on fallback')
-            }
-        } catch (e) {
-            console.error('[QueueDisplay] Failed to send webhook on fallback:', e)
-        }
+    const handleFallbackStart = () => {
+        sendSessionStarted()
 
         // Start without queue — just go to normal flow
         const frameId = config.activeFrameId || (config.activeFrameIds?.[0]) || (frames.length > 0 ? frames[0].id : '')

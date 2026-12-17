@@ -15,6 +15,13 @@ export const CANON_SHUTTER: Record<string, number> = {
     '1/2000': 0x90, '1/2500': 0x93, '1/3200': 0x95, '1/4000': 0x98
 }
 
+// kEdsPropID_Av, 1/3-stop steps. Only values the mounted lens supports are accepted by the body.
+export const CANON_AV: Record<string, number> = {
+    '1.4': 0x10, '1.6': 0x13, '1.8': 0x15, '2': 0x18, '2.2': 0x1b, '2.5': 0x1d, '2.8': 0x20, '3.2': 0x23,
+    '3.5': 0x25, '4': 0x28, '4.5': 0x2b, '5': 0x2d, '5.6': 0x30, '6.3': 0x33, '7.1': 0x35, '8': 0x38,
+    '9': 0x3b, '10': 0x3d, '11': 0x40, '13': 0x43, '14': 0x45, '16': 0x48
+}
+
 // indoor: measured on the booth backdrop without flash at f/6.3. outdoor: starting point for daylight at f/6.3.
 export const DEFAULT_EXPOSURE_PRESETS: Record<'indoor' | 'outdoor', ExposurePreset> = {
     indoor: { iso: '3200', shutter: '1/100' },

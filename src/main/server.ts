@@ -2,6 +2,7 @@ import express from 'express'
 import cors from 'cors'
 import { app } from 'electron'
 import { join, basename } from 'path'
+import { randomUUID } from 'crypto'
 import { existsSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'fs'
 import { networkInterfaces } from 'os'
 import { printerHandler } from './handlers/PrinterHandler'
@@ -87,17 +88,13 @@ export function startLocalServer(port = 5050) {
 
     // Helper: find session folder by sessionId (supports both Session_<id> and Session_<email>_<id>)
     function findSessionFolder(sessionId: string): string | null {
-        // Try exact match first
-        const exactPath = join(sessionsDir, `Session_${sessionId}`)
-        if (existsSync(exactPath)) return exactPath
-
-        // Scan for folder containing the sessionId
-        if (existsSync(sessionsDir)) {
-            const folders = readdirSync(sessionsDir)
-            const match = folders.find(f => f.includes(sessionId))
-            if (match) return join(sessionsDir, match)
-        }
-        return null
+        if (!existsSync(sessionsDir)) return null
+        // Compare with real folder names only, so "../" cannot leave the folder. A partial match needs a full id (UUID):
+        // /gallery/Session used to open somebody else's photos.
+        const folders = readdirSync(sessionsDir)
+        const match = folders.find(f => f === `Session_${sessionId}`)
+            ?? (sessionId.length >= 36 ? folders.find(f => f.includes(sessionId)) : undefined)
+        return match ? join(sessionsDir, match) : null
     }
 
     // Dynamic Gallery Route
@@ -110,7 +107,7 @@ export function startLocalServer(port = 5050) {
         }
 
         try {
-            const folderName = basename(sessionPath)
+            const folderName = encodeURIComponent(basename(sessionPath)) // event names can hold # or %
             const files = readdirSync(sessionPath)
 
             const photoStrip = files.find(f => f.startsWith('strip_'))
@@ -118,11 +115,13 @@ export function startLocalServer(port = 5050) {
             const video = files.find(f => f.startsWith('live_video_'))
             const photos = files.filter(f => f.startsWith('photo_'))
 
-            const queryEvent = (req.query.event as string) || ''
-            const queryDate = (req.query.date as string) || ''
-            const queryTime = (req.query.time as string) || ''
-            const eventHeading = queryEvent ? queryEvent : 'Your Memories'
-            const subHeading = [queryDate, queryTime].filter(Boolean).join(' · ')
+            const queryEvent = String(req.query.event || '')
+            const queryDate = String(req.query.date || '')
+            const queryTime = String(req.query.time || '')
+            // Straight from the URL: escape it, a crafted link could otherwise run a script with the admin's LAN cookie
+            const esc = (s: string): string => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+            const eventHeading = esc(queryEvent || 'Your Memories')
+            const subHeading = esc([queryDate, queryTime].filter(Boolean).join(' · '))
 
             // Generate beautifully styled mobile-first HTML Gallery
             const html = `
@@ -530,7 +529,7 @@ export function startLocalServer(port = 5050) {
             const buffer = Buffer.from(base64Data, 'base64')
             const jobsDir = join(app.getPath('userData'), 'print_jobs')
             mkdirSync(jobsDir, { recursive: true })
-            const tempFilePath = join(jobsDir, `remote_print_${Date.now()}.jpg`)
+            const tempFilePath = join(jobsDir, `remote_print_${Date.now()}_${randomUUID()}.jpg`) // two booths can send in the same millisecond
             writeFileSync(tempFilePath, buffer)
 
             console.log(`[RemotePrint] Received job from "${deviceName || 'Unknown'}" | Session: ${sessionId} | Copies: ${copies} | File size: ${buffer.length} bytes`)
@@ -670,7 +669,7 @@ export function startLocalServer(port = 5050) {
                     let imgHtml = '<div style="height:280px;display:flex;align-items:center;justify-content:center;background:#000;color:#6b7280;font-size:12px;">No Strip</div>';
                     
                     if (session.files.photoStrip) {
-                        imgHtml = '<img src="/' + session.folderName + '/' + session.files.photoStrip + '" class="card-img" alt="Strip">';
+                        imgHtml = '<img src="/' + encodeURIComponent(session.folderName) + '/' + session.files.photoStrip + '" class="card-img" alt="Strip">';
                     }
 
                     return '<div class="card">' +
@@ -678,7 +677,7 @@ export function startLocalServer(port = 5050) {
                             '<div class="card-body">' +
                                 '<div class="session-id">ID: ' + session.id.substring(0,8) + '...</div>' +
                                 '<div class="session-time">⏰ ' + date + '</div>' +
-                                '<button class="print-btn" onclick="printSession(\\'' + session.id + '\\', this)" ' + (!session.files.photoStrip ? 'disabled' : '') + '>' +
+                                '<button class="print-btn" data-id="' + encodeURIComponent(session.id) + '" onclick="printSession(this.dataset.id, this)" ' + (!session.files.photoStrip ? 'disabled' : '') + '>' +
                                     '🖨️ Print Remote' +
                                 '</button>' +
                             '</div>' +
@@ -728,7 +727,12 @@ export function startLocalServer(port = 5050) {
         res.send(adminHtml)
     })
 
-    serverInstance = server.listen(port, () => {
+    serverInstance = server.listen(port, (err?: Error) => {
+        if (err) { // Express 5 also calls this when the port is taken
+            console.error(`Local server could not start on port ${port}:`, err.message)
+            serverInstance = null
+            return
+        }
         console.log(`Local Sharing Server & Admin API running on port ${port}`)
     })
 }

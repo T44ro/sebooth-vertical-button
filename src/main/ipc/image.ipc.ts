@@ -3,6 +3,16 @@ import { ImageProcessor } from '../services/ImageProcessor'
 import { buildFlipbookSheets } from '../services/FlipbookSheets'
 import { PhotoSlot, APIResponse } from '@shared/types'
 import { assertReadable, assertWritable } from '../lib/safePath'
+import { configService } from '../services/ConfigService'
+import { DEFAULT_EXPOSURE_PRESETS } from '@shared/canonExposure'
+
+/** Noise reduction only while the app drives the exposure ("Atur kamera dari aplikasi") at ISO 800+. */
+function highIsoPreset(): boolean {
+    const { exposurePreset, exposurePresets } = configService.getConfig()
+    if (exposurePreset !== 'indoor' && exposurePreset !== 'outdoor') return false
+    const preset = exposurePresets?.[exposurePreset] ?? DEFAULT_EXPOSURE_PRESETS[exposurePreset]
+    return Number(preset.iso) >= 800
+}
 
 const imageProcessor = new ImageProcessor()
 
@@ -34,6 +44,22 @@ export function registerImageHandlers(ipcMain: IpcMain): void {
         } catch (error) {
             const err = error as Error
             return { success: false, error: err.message }
+        }
+    })
+
+    // Slot-sized photo for the strip: done here with libvips instead of a 26 MP -> slot canvas downscale
+    ipcMain.handle('image:prepare-slot', async (_, options: { src: string; width: number; height: number }): Promise<APIResponse<string>> => {
+        try {
+            const m = /^data:image\/[a-z+]+;base64,/i.exec(options.src)
+            let input: Buffer | string
+            if (m) input = Buffer.from(options.src.slice(m[0].length), 'base64')
+            else {
+                input = options.src.replace(/^file:\/\/\/?/i, '')
+                await assertReadable(input)
+            }
+            return { success: true, data: await imageProcessor.prepareSlot(input, options.width, options.height, highIsoPreset()) }
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
         }
     })
 

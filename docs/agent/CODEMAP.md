@@ -23,7 +23,8 @@ Browser/iPad (remote admin) ──fetch──> main/server.ts (Express :5050) �
 | Animasi abstrak beranda (gradasi 2D, overlay live cam) | `renderer/components/brand/AmbientArt.tsx` (canvas: aurora/shapes/waves), config `landingArt`, layer `.artLayer` di `Landing.module.css`, kartu "Animasi Beranda" di Admin tab timers |
 | Brand: logo animasi, font, tema poster | `renderer/components/brand/SeboothLogo.tsx` (+ `seboothLogoParts.ts`, port dari website), `renderer/styles/brand.css` (`.kiosk-title`, `.kiosk-kicker`, `.kiosk-num`), token `--brand-*` di `global.css` |
 | Kamera DSLR Canon | `main/handlers/CanonEDSDKCamera.ts` (1042) ↔ `main/lib/canon/CanonHelper.cs` (629, compile → `CanonHelper.exe`) |
-| ISO/shutter Canon + template indoor/outdoor | tabel `shared/canonExposure.ts`, `CanonEDSDKCamera.setExposureProp` → helper `SET_PROP`, dipasang saat connect (`applyExposurePreset`), kartu "Eksposur kamera" di Admin tab Printers |
+| ISO/shutter/aperture Canon + template indoor/outdoor | tabel `shared/canonExposure.ts`, `CanonEDSDKCamera.setExposureProp` → helper `SET_PROP iso|tv|av`, dipasang saat connect (`applyExposurePreset`), kartu "Atur kamera dari aplikasi" (ON/OFF) di Admin tab Printers; ON + ISO≥800 = pengurang grain di `ImageProcessor.prepareSlot` |
+| Tes kamera tanpa sesi (preview capture card + hasil test capture) | `components/CameraTestPanel` (Admin tab Printers, di bawah pilihan Live Preview Source) |
 | Kamera lain | `main/handlers/`: `DigiCamHTTPCamera`, `DigiCamControlCamera`, `WIACamera`, `WIAShutterCamera`, `GPhotoCamera`, `MockCamera`; interface `CameraHandler.ts` |
 | Pilih handler kamera / capture IPC | `main/ipc/camera.ipc.ts` (279) |
 | Live view + countdown + capture UI | `renderer/pages/CaptureSession.tsx` (1521 — terbesar, baca per bagian) |
@@ -35,7 +36,7 @@ Browser/iPad (remote admin) ──fetch──> main/server.ts (Express :5050) �
 | Arsip strip semua booth (Loket "Belum dicetak") | `main/services/SessionArchive.ts`, kirim: `RemotePrintService.syncSessions`, terima/daftar/cetak: `server.ts` (`/api/remote-print/missing`, `/api/remote-print/session`, `/api/print/sessions`) |
 | Pembayaran QRIS (DOKU/Midtrans) | `main/ipc/payment.ipc.ts`, `renderer/pages/PaymentGateway.tsx` |
 | Antrean website sebooth.in | `main/services/QueueService.ts`, `main/ipc/queue.ipc.ts`, `renderer/pages/QueueDisplay.tsx` |
-| Upload cloud (GCS + baris Supabase) + retry offline | `main/ipc/cloud.ipc.ts` (`drainQueue`, `enqueueSessionUpload`), `main/services/UploadQueue.ts` (`userData/upload_queue.json`), `main/ipc/drive.ipc.ts` |
+| Upload cloud (GCS + baris Supabase) + retry offline | `main/ipc/cloud.ipc.ts` (`drainQueue`, `enqueueSessionUpload`), `main/services/UploadQueue.ts` (`userData/upload_queue.json`) |
 | Concert mode (alur cepat konser) | config `concertMode`… di `shared/types.ts`; deadline di `useSessionStore`; `CaptureSession` → `PhotoReviewPage` → `FinalizePage` → `PrintingPage` (layar kode loket) |
 | Email hasil | `main/ipc/email.ipc.ts`, `renderer/components/EmailModal/` |
 | Bersih-bersih temp | `main/services/Janitor.ts` |
@@ -43,7 +44,7 @@ Browser/iPad (remote admin) ──fetch──> main/server.ts (Express :5050) �
 | Global crash guard, bootstrap | `main/index.ts` |
 | Booth Guard (approval, lockdown, remote command, clone detection) | `main/guard/` (`client.ts` state machine, `protocol.ts`, `identity.ts`, `gate.ts`), pin `shared/guardPins.ts`, `renderer/components/LockScreen/`; panduan `docs/agent/BOOTH_GUARD.md` |
 | Kunci LAN :5050, PIN admin | `main/lib/lanKey.ts`, `main/lib/adminPin.ts` |
-| Batas path IPC file | `main/lib/safePath.ts` (dipakai system/image/printer/cloud/drive ipc) |
+| Batas path IPC file | `main/lib/safePath.ts` (dipakai system/image/printer/cloud ipc) |
 | Fuses / bytecode build | `scripts/afterPack.cjs`, `electron.vite.config.ts` |
 | Update jarak jauh (rilis GCS) | `main/guard/updater.ts`, `scripts/publish-release.mjs`, `build.publish` di `package.json` |
 | Admin Dashboard | `renderer/pages/AdminDashboard.tsx` (3769 — **jangan baca utuh**; grep `activeTab === '<tab>'`) |
@@ -73,10 +74,10 @@ Komponen: `ConfirmBackHomeModal`, `EmailModal`, `PrintQuantityModal`, `QRCodeMod
 ## IPC (`ns:action`)
 - **camera**: connect disconnect list status capture burst start-/stop-liveview get-liveview-url get-/set-property get-available-values start-/stop-recording-live-photo use-canon-edsdk use-direct-ptp use-mock use-real
 - **system**: finalize-session save-session-locally generate-hq-gif read-file-base64 save-data-url copy-file find-session-strip rename-session-folder open-file-dialog get-temp-path get-user-data-path get-local-ip
-- **image**: composite apply-filter generate-gif flipbook-sheets resize metadata
+- **image**: composite apply-filter generate-gif flipbook-sheets resize metadata prepare-slot (foto slot siap cetak, dipakai `composite.ts`)
 - **printer**: list default print print-with-options remote-print check-print-server get-queue get-history
 - **queue**: start-/stop-polling get-status generate-token send-session-started send-session-completed skip-ticket
-- **payment**: doku-create-session doku-check-status midtrans-charge midtrans-status (via `/api/booth/payment` saat Booth Guard aktif) · **cloud**: upload-file get-queue · **drive**: upload-session · **email**: send is-configured · **config**: get update · **window**: toggle-fullscreen toggle-kiosk · **guard**: get-state (+ event `guard:state`) · **system**: get-lan-key verify-admin-pin
+- **payment**: doku-create-session doku-check-status midtrans-charge midtrans-status (via `/api/booth/payment` saat Booth Guard aktif) · **cloud**: upload-file get-queue · **email**: send is-configured · **config**: get update · **window**: toggle-fullscreen toggle-kiosk · **guard**: get-state (+ event `guard:state`) · **system**: get-lan-key verify-admin-pin
 
 ## Express (`main/server.ts`, :5050)
 `GET /api/config` `POST /api/config` · `GET /api/sessions` · `GET /api/camera/liveview` · `GET /api/print/queue` `GET /api/print/history` `POST /api/print/jobs/:id/extra` (cetak tambahan dari Loket) · `POST /api/print/:sessionId` · `POST /api/remote-print` `GET /api/remote-print/status` · `GET /gallery/:sessionId` · `GET /monitor`

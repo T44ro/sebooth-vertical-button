@@ -14,7 +14,7 @@ let mirrorSessionId: string | null = null
 
 function PhotoReviewPage(): JSX.Element | null {
     const navigate = useNavigate()
-    const { currentSession, photos, removePhoto, endSession, deadline, updatePhoto, isMirrored, setIsMirrored } = useSessionStore()
+    const { currentSession, photos, removePhoto, endSession, deadline, updatePhoto, swapPhotos, isMirrored, setIsMirrored } = useSessionStore()
     const { frames } = useFrameStore()
     const { config } = useAppConfig()
     const isConcert = !!config.concertMode
@@ -29,12 +29,16 @@ function PhotoReviewPage(): JSX.Element | null {
     const [scale, setScale] = useState(1)
     const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false)
     const [isAdjusting, setIsAdjusting] = useState(false)
+    // Touch only: move the active photo to another slot (tap the new spot on the strip)
+    const [isSwapping, setIsSwapping] = useState(false)
     const [isDragging, setIsDragging] = useState(false)
     const [imgNaturalSizes, setImgNaturalSizes] = useState<Record<string, { width: number; height: number }>>({})
 
-    const dragStartRef = useRef<{ clientX: number; clientY: number; startPanX: number; startPanY: number } | null>(null)
-    const pinchDistRef = useRef<number | null>(null)
-    const pinchStartScaleRef = useRef<number>(1)
+    // Adjust gesture (pointer events only, so pan and pinch never fight): live pointers + the anchor
+    // taken whenever the finger count changes. Scale/pan are relative to that anchor, not per event.
+    const pointersRef = useRef(new Map<number, { x: number; y: number }>())
+    const gestureRef = useRef<{ scale: number; panX: number; panY: number; dist: number; midX: number; midY: number } | null>(null)
+    const liveRef = useRef({ scale: 1, panX: 0, panY: 0 })
 
     const containerRef = useRef<HTMLDivElement>(null)
     const bottomRef = useRef<HTMLDivElement>(null)
@@ -52,10 +56,10 @@ function PhotoReviewPage(): JSX.Element | null {
     }, [mirrorHere, currentSession, config.mirrorOutput, setIsMirrored])
     const flip = mirrorHere && isMirrored ? ' scaleX(-1)' : ''
 
-    // Redirect if no session or photos
+    // No session (ended, or the page was reloaded): home, /capture would start a new unpaid one. No photos: take them.
     useEffect(() => {
         if (!currentSession || photos.length === 0) {
-            navigate('/capture')
+            navigate(currentSession ? '/capture' : '/')
         }
     }, [currentSession, photos, navigate])
 
@@ -126,6 +130,24 @@ function PhotoReviewPage(): JSX.Element | null {
         navigate(nextRoute)
     }, [navigate, nextRoute])
 
+    // Swap mode: the active photo trades places with the one in the tapped slot. Photos are keyed by
+    // source slot, so strip, GIF and live video all follow; duplicates follow their source slot.
+    const swapCandidate = isSwapping && captureSlots.length > 1
+    const handleSwapTo = (targetSourceId: string) => {
+        setIsSwapping(false)
+        if (!sourceSlotId || targetSourceId === sourceSlotId) return
+        swapPhotos(sourceSlotId, targetSourceId)
+        const targetIdx = captureSlots.findIndex(s => s.id === targetSourceId)
+        if (targetIdx !== -1) setActiveIndex(targetIdx)
+    }
+
+    // A gesture never survives leaving adjust mode or switching photo
+    useEffect(() => {
+        pointersRef.current.clear()
+        gestureRef.current = null
+        setIsDragging(false)
+    }, [isAdjusting, activeIndex])
+
     // Calculate maximum pan bounds to prevent empty gaps around slot
     const calculateMaxPan = useCallback((scaleVal: number) => {
         if (!activeSlot) return { maxPanX: 100, maxPanY: 100 }
@@ -179,6 +201,14 @@ function PhotoReviewPage(): JSX.Element | null {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
 
+            if (isSwapping) {
+                if (e.key === '3' || e.key === 'Escape') {
+                    e.preventDefault()
+                    setIsSwapping(false)
+                }
+                return
+            }
+
             if (isAdjusting) {
                 if (e.key === '1') {
                     e.preventDefault()
@@ -208,7 +238,7 @@ function PhotoReviewPage(): JSX.Element | null {
 
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [isAdjusting, currentScale, handleReset, handleZoomChange, handleNextSlide, handleRetakePhoto, handleContinue])
+    }, [isSwapping, isAdjusting, currentScale, handleReset, handleZoomChange, handleNextSlide, handleRetakePhoto, handleContinue])
 
     // Timeout handler
     const handleTimeout = useCallback(() => {
@@ -226,10 +256,12 @@ function PhotoReviewPage(): JSX.Element | null {
 
     const retakeLocked = isConcert && !!deadline && Date.now() >= deadline
     // Swipe is disabled during photo adjustment so panning won't trigger slide change
-    const swipe = useSwipe(handlePrevSlide, handleNextSlide, touch && captureSlots.length > 1 && !isAdjusting)
+    const swipe = useSwipe(handlePrevSlide, handleNextSlide, touch && captureSlots.length > 1 && !isAdjusting && !isSwapping)
 
     // Button Rail Hints
-    useButtonHints(isAdjusting ? {
+    useButtonHints(swapCandidate ? {
+        3: { label: 'Batal tukar', primary: true, onScreen: true }
+    } : isAdjusting ? {
         1: { label: 'Reset posisi', onScreen: true },
         2: { label: `Zoom (+${Math.round(currentScale * 100)}%)`, onScreen: true },
         3: { label: 'Selesai atur', primary: true, onScreen: true }
@@ -251,66 +283,77 @@ function PhotoReviewPage(): JSX.Element | null {
     const cardWidth = Math.round(cardHeight * slotAspect)
     const previewRatio = activeSlot && cardWidth ? (cardWidth / activeSlot.width) : 1
 
-    // Drag handlers for panning
+    // Screen px -> slot units, measured (includes the centre card's 1.1 scale) + slot-centre on screen
+    const slotFrame = (el: HTMLElement) => {
+        const r = el.getBoundingClientRect()
+        const ratio = activeSlot && r.width ? r.width / activeSlot.width : previewRatio || 1
+        return { ratio, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }
+    }
+
+    const applyAdjust = (nextScale: number, nextPanX: number, nextPanY: number) => {
+        if (!sourceSlotId) return
+        const s = Math.min(2.5, Math.max(1, Math.round(nextScale * 100) / 100))
+        const { maxPanX, maxPanY } = calculateMaxPan(s)
+        const px = Math.round(Math.min(maxPanX, Math.max(-maxPanX, nextPanX)))
+        const py = Math.round(Math.min(maxPanY, Math.max(-maxPanY, nextPanY)))
+        liveRef.current = { scale: s, panX: px, panY: py }
+        updatePhoto(sourceSlotId, { scale: s, panX: px, panY: py })
+    }
+
+    // (Re)anchor on the current pointers: one finger pans, two pinch around their midpoint
+    const anchorGesture = (el: HTMLElement) => {
+        const pts = [...pointersRef.current.values()]
+        if (pts.length === 0) { gestureRef.current = null; return }
+        const { ratio, cx, cy } = slotFrame(el)
+        const a = pts[0]
+        const b = pts[1] || a
+        gestureRef.current = {
+            ...liveRef.current,
+            dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+            midX: ((a.x + b.x) / 2 - cx) / ratio,
+            midY: ((a.y + b.y) / 2 - cy) / ratio
+        }
+    }
+
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
         if (!isAdjusting) return
-        e.currentTarget.setPointerCapture(e.pointerId)
-        dragStartRef.current = {
-            clientX: e.clientX,
-            clientY: e.clientY,
-            startPanX: currentPanX,
-            startPanY: currentPanY
-        }
+        try {
+            e.currentTarget.setPointerCapture(e.pointerId)
+        } catch {}
+        if (pointersRef.current.size === 0) liveRef.current = { scale: currentScale, panX: currentPanX, panY: currentPanY }
+        pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        anchorGesture(e.currentTarget)
         setIsDragging(true)
     }
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-        if (!isDragging || !dragStartRef.current || !activeSlot || !sourceSlotId) return
-        const dx = (e.clientX - dragStartRef.current.clientX) / previewRatio
-        const dy = (e.clientY - dragStartRef.current.clientY) / previewRatio
-        const { maxPanX, maxPanY } = calculateMaxPan(currentScale)
-        const newPanX = Math.min(maxPanX, Math.max(-maxPanX, Math.round(dragStartRef.current.startPanX + dx)))
-        const newPanY = Math.min(maxPanY, Math.max(-maxPanY, Math.round(dragStartRef.current.startPanY + dy)))
-        updatePhoto(sourceSlotId, {
-            panX: newPanX,
-            panY: newPanY
-        })
-    }
-
-    const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-        if (!isDragging) return
-        setIsDragging(false)
-        try {
-            e.currentTarget.releasePointerCapture(e.pointerId)
-        } catch {}
-        dragStartRef.current = null
-    }
-
-    // Touch pinch-to-zoom
-    const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-        if (!isAdjusting) return
-        if (e.touches.length === 2) {
-            const dist = Math.hypot(
-                e.touches[0].clientX - e.touches[1].clientX,
-                e.touches[0].clientY - e.touches[1].clientY
-            )
-            pinchDistRef.current = dist
-            pinchStartScaleRef.current = currentScale
+        if (!pointersRef.current.has(e.pointerId) || !gestureRef.current || !activeSlot) return
+        pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        const g = gestureRef.current
+        const pts = [...pointersRef.current.values()]
+        const { ratio, cx, cy } = slotFrame(e.currentTarget)
+        const a = pts[0]
+        const b = pts[1] || a
+        const midX = ((a.x + b.x) / 2 - cx) / ratio
+        const midY = ((a.y + b.y) / 2 - cy) / ratio
+        if (pts.length >= 2) {
+            // Keep the photo point that was under the fingers' midpoint under it: pan = mid - s * u
+            const s = Math.min(2.5, Math.max(1, g.scale * (Math.hypot(a.x - b.x, a.y - b.y) / g.dist)))
+            const k = s / g.scale
+            applyAdjust(s, midX - k * (g.midX - g.panX), midY - k * (g.midY - g.panY))
+        } else {
+            applyAdjust(g.scale, g.panX + (midX - g.midX), g.panY + (midY - g.midY))
         }
     }
 
-    const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-        if (!isAdjusting || e.touches.length !== 2 || pinchDistRef.current === null) return
-        const dist = Math.hypot(
-            e.touches[0].clientX - e.touches[1].clientX,
-            e.touches[0].clientY - e.touches[1].clientY
-        )
-        const factor = dist / pinchDistRef.current
-        handleZoomChange(pinchStartScaleRef.current * factor)
-    }
-
-    const handleTouchEnd = () => {
-        pinchDistRef.current = null
+    const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!pointersRef.current.delete(e.pointerId)) return
+        try {
+            e.currentTarget.releasePointerCapture(e.pointerId)
+        } catch {}
+        // A finger left a pinch: the other one keeps panning from where the photo is now (no jump)
+        anchorGesture(e.currentTarget)
+        if (pointersRef.current.size === 0) setIsDragging(false)
     }
 
     // Mouse wheel zoom
@@ -377,8 +420,9 @@ function PhotoReviewPage(): JSX.Element | null {
                                     return (
                                         <div
                                             key={slot.id}
-                                            className={`${styles.slotArea} ${isSelectedSlot ? styles.activeSlotHighlight : ''}`}
+                                            className={`${styles.slotArea} ${isSelectedSlot ? styles.activeSlotHighlight : ''} ${swapCandidate && !isSelectedSlot ? styles.swapTarget : ''}`}
                                             onClick={() => {
+                                                if (swapCandidate) return handleSwapTo(sourceSlot)
                                                 const targetIdx = captureSlots.findIndex(s => s.id === sourceSlot)
                                                 if (targetIdx !== -1) setActiveIndex(targetIdx)
                                             }}
@@ -471,9 +515,6 @@ function PhotoReviewPage(): JSX.Element | null {
                                                 onPointerMove={isCenter && isAdjusting ? handlePointerMove : undefined}
                                                 onPointerUp={isCenter && isAdjusting ? handlePointerUp : undefined}
                                                 onPointerCancel={isCenter && isAdjusting ? handlePointerUp : undefined}
-                                                onTouchStart={isCenter && isAdjusting ? handleTouchStart : undefined}
-                                                onTouchMove={isCenter && isAdjusting ? handleTouchMove : undefined}
-                                                onTouchEnd={isCenter && isAdjusting ? handleTouchEnd : undefined}
                                                 onWheel={isCenter && isAdjusting ? handleWheel : undefined}
                                                 style={{
                                                     cursor: isCenter && isAdjusting ? (isDragging ? 'grabbing' : 'grab') : 'default',
@@ -517,8 +558,28 @@ function PhotoReviewPage(): JSX.Element | null {
                                                     </div>
                                                 )}
 
+                                                {/* Touch: move this photo to another slot */}
+                                                {isCenter && touch && !isAdjusting && !isSwapping && photo && captureSlots.length > 1 && (
+                                                    <button
+                                                        type="button"
+                                                        className={styles.swapOpenBtn}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation()
+                                                            setIsSwapping(true)
+                                                        }}
+                                                    >
+                                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                            <polyline points="17 1 21 5 17 9" />
+                                                            <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                                                            <polyline points="7 23 3 19 7 15" />
+                                                            <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+                                                        </svg>
+                                                        <span>Tukar posisi</span>
+                                                    </button>
+                                                )}
+
                                                 {/* Open Adjust Mode Button when viewing active photo */}
-                                                {isCenter && !isAdjusting && photo && (
+                                                {isCenter && !isAdjusting && !isSwapping && photo && (
                                                     <button
                                                         type="button"
                                                         className={styles.adjustOpenBtn}
@@ -567,8 +628,15 @@ function PhotoReviewPage(): JSX.Element | null {
                             </div>
                         </motion.div>
 
+                        {swapCandidate && (
+                            <div className={styles.swapBanner}>
+                                <span>Ketuk posisi baru di strip</span>
+                                <button type="button" className={styles.swapCancelBtn} onClick={() => setIsSwapping(false)}>Batal</button>
+                            </div>
+                        )}
+
                         {/* Navigation Arrows for fast browsing (< and >) */}
-                        {captureSlots.length > 1 && !isAdjusting && (
+                        {captureSlots.length > 1 && !isAdjusting && !isSwapping && (
                             <>
                                 <button
                                     type="button"

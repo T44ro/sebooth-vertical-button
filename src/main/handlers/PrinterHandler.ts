@@ -82,7 +82,8 @@ export class PrinterHandler {
         try {
             // 1. Generate PDF for session logging purposes
             const pdfDoc = await PDFDocument.create()
-            const imageBytes = fs.readFileSync(filePath)
+            // Copy: small files sit inside a shared Buffer pool, and pdf-lib reads that pool from byte 0 ("SOI not found in JPEG")
+            const imageBytes = new Uint8Array(fs.readFileSync(filePath))
             const image = await pdfDoc.embedJpg(imageBytes)
 
             const pt4 = 288 // 4 inches
@@ -134,6 +135,11 @@ public class ImagePrinter {
         foreach (PaperSize size in pd.PrinterSettings.PaperSizes) {
             if (size.PaperName == "(6x4) x 2") { pd.DefaultPageSettings.PaperSize = size; break; }
         }
+        // Same for resolution: a reinstalled driver / firmware update resets it to 300x300 and prints look soft.
+        // Booths always printed at 600x600; printers without that option keep their own setting.
+        foreach (PrinterResolution res in pd.PrinterSettings.PrinterResolutions) {
+            if (res.Kind == PrinterResolutionKind.Custom && res.X == 600 && res.Y == 600) { pd.DefaultPageSettings.PrinterResolution = res; break; }
+        }
 
         pd.PrintPage += (sender, args) => {
             using (Image img = Image.FromFile(file)) {
@@ -162,7 +168,8 @@ Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing
                     // windowsHide: a visible PowerShell console steals keyboard focus from the kiosk,
                     // so the physical buttons (keys 1/2/3) stop reaching the app after every print
                     try {
-                        await execAsync(`powershell -EncodedCommand ${base64Command}`, { windowsHide: true })
+                        // timeout: a driver that waits for an answer (save dialog, paper error) would hold the whole print queue forever
+                        await execAsync(`powershell -EncodedCommand ${base64Command}`, { windowsHide: true, timeout: 180000 })
                     } finally {
                         refocusKiosk()
                         setTimeout(refocusKiosk, 1500) // driver status windows can appear just after the job
@@ -172,7 +179,7 @@ Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing
                     return { success: true }
                 } catch (printErr: any) {
                     console.error('Physical print execution failed:', printErr)
-                    return { success: false, error: printErr.message }
+                    return { success: false, error: printErr.killed ? 'Printer tidak merespons selama 3 menit. Cek printer, cetak ulang bila perlu.' : printErr.message }
                 }
             } else {
                 return { success: true, error: 'Saved PDF verification only' }

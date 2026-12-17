@@ -1,4 +1,6 @@
-// MUST be first import — loads .env before any module reads process.env
+// Before everything: a second copy of the app exits here, before it can touch the queues or the camera
+import './lib/singleInstance'
+// MUST come before any other app module — loads .env before any module reads process.env
 import './lib/env'
 // MUST come before anything that registers IPC (ConfigService does so on import): wraps ipcMain.handle
 import './guard/gate'
@@ -11,10 +13,10 @@ import { registerPrinterHandlers } from './ipc/printer.ipc'
 import { registerSystemHandlers } from './ipc/system.ipc'
 import { registerImageHandlers } from './ipc/image.ipc'
 import { registerEmailHandlers } from './ipc/email.ipc'
-import { registerDriveHandlers } from './ipc/drive.ipc'
 import { registerCloudHandlers } from './ipc/cloud.ipc'
 import { registerQueueHandlers } from './ipc/queue.ipc'
 import { registerPaymentHandlers } from './ipc/payment.ipc'
+import { janitor } from './services/Janitor' // static: a lazy chunk cannot import back from the bytecode main bundle
 import './services/ConfigService' // Boot ConfigService natively
 import { initGuard, onGuardChange, startGuardLoop } from './guard/client'
 
@@ -101,13 +103,12 @@ app.whenReady().then(async () => {
     registerSystemHandlers(ipcMain)
     registerImageHandlers(ipcMain)
     registerEmailHandlers(ipcMain)
-    registerDriveHandlers(ipcMain)
     registerCloudHandlers()
     registerQueueHandlers()
     registerPaymentHandlers(ipcMain)
     
     // Auto-sweep old heavy media off SSD
-    import('./services/Janitor').then(({ janitor }) => janitor.runCleanup())
+    janitor.runCleanup()
 
     // Launch background sharing web server (port 5050)
     import('./server').then(({ startLocalServer }) => {

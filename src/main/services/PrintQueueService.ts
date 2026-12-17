@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
 import { printerHandler } from '../handlers/PrinterHandler'
+import { writeFileAtomic } from '../lib/atomicWrite'
 
 export interface PrintJob {
     id: string
@@ -68,7 +69,7 @@ export class PrintQueueService {
 
     private saveQueue() {
         try {
-            fs.writeFileSync(this.queuePath, JSON.stringify(this.queue), 'utf8')
+            writeFileAtomic(this.queuePath, JSON.stringify(this.queue))
         } catch (e) {
             console.error('[PrintQueueService] Failed to save queue:', e)
         }
@@ -92,7 +93,7 @@ export class PrintQueueService {
 
     private saveHistory() {
         try {
-            fs.writeFileSync(this.historyPath, JSON.stringify(this.history, null, 2), 'utf8')
+            writeFileAtomic(this.historyPath, JSON.stringify(this.history, null, 2))
         } catch (e) {
             console.error('[PrintQueueService] Failed to save history:', e)
         }

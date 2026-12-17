@@ -1,4 +1,4 @@
-import sharp, { type OverlayOptions } from 'sharp'
+import sharp, { type OverlayOptions, type Sharp } from 'sharp'
 import { existsSync, mkdirSync } from 'fs'
 import { dirname } from 'path'
 import { PhotoSlot } from '@shared/types'
@@ -16,6 +16,26 @@ export class ImageProcessor {
         if (!existsSync(dir)) {
             mkdirSync(dir, { recursive: true })
         }
+    }
+
+    /**
+     * dslrBooth-style print prep for one slot: auto-orient, Lanczos3 downscale to the drawn size,
+     * libvips sharpen with dslrBooth's "Standard" (medium) profile, JPEG q95. Returns a data URL.
+     * denoise (high-ISO exposure preset): chroma + soft luma noise reduction at slot size before sharpening,
+     * and a higher sharpen threshold so the remaining grain is not boosted.
+     */
+    async prepareSlot(input: Buffer | string, width: number, height: number, denoise = false): Promise<string> {
+        const w = Math.max(1, Math.round(width))
+        const h = Math.max(1, Math.round(height))
+        let img = sharp(input)
+            .rotate()
+            .resize(w, h, { fit: 'inside', kernel: 'lanczos3', withoutEnlargement: true })
+        if (denoise) img = await reduceNoise(img)
+        const out = await img
+            .sharpen({ sigma: 0.75, m1: 0, m2: 2.5, x1: denoise ? 3 : 2, y2: 10, y3: 20 })
+            .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
+            .toBuffer()
+        return `data:image/jpeg;base64,${out.toString('base64')}`
     }
 
     /**
@@ -229,3 +249,24 @@ export class ImageProcessor {
         }
     }
 }
+
+/**
+ * Colour from a blurred copy (kills chroma blotches), luminance detail from the original with small
+ * wiggles faded out (soft coring), so edges stay sharp while the ISO grain in flat areas goes.
+ */
+async function reduceNoise(img: Sharp, sigma = 2, core = 6): Promise<Sharp> {
+    const { data, info } = await img.removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    const blur = await sharp(data, { raw: info }).blur(sigma).raw().toBuffer()
+    const out = Buffer.allocUnsafe(data.length)
+    for (let i = 0; i < data.length; i += 3) {
+        let d = 0.299 * (data[i] - blur[i]) + 0.587 * (data[i + 1] - blur[i + 1]) + 0.114 * (data[i + 2] - blur[i + 2])
+        const a = d < 0 ? -d : d
+        if (a < core) d *= a / core
+        out[i] = clamp8(blur[i] + d)
+        out[i + 1] = clamp8(blur[i + 1] + d)
+        out[i + 2] = clamp8(blur[i + 2] + d)
+    }
+    return sharp(out, { raw: info })
+}
+
+const clamp8 = (v: number): number => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v))

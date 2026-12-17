@@ -7,7 +7,7 @@ import { ConfirmBackHomeModal } from '../components/ConfirmBackHomeModal'
 import styles from './FrameSelection.module.css'
 import { emitMascot } from '../lib/mascotEvents'
 import { useButtonHints, useInputMode } from '../components/ButtonRail/ButtonRail'
-import { useSwipe, swipeTap } from '../lib/useSwipe'
+import { useMomentumSwipe, swipeTap } from '../lib/useSwipe'
 import { useElementSize } from '../lib/useElementHeight'
 
 function FrameSelection(): JSX.Element {
@@ -95,7 +95,6 @@ function FrameSelection(): JSX.Element {
     const touch = useInputMode() === 'touch'
     const contentRef = useRef<HTMLElement>(null)
     const contentSize = useElementSize(contentRef)
-    const swipe = useSwipe(handlePrev, handleNext, touch && many)
     useButtonHints(displayFrames.length === 0 ? {} : {
         1: many ? { label: 'Frame sebelumnya', onScreen: true } : null,
         2: many ? { label: 'Frame berikutnya', onScreen: true } : null,
@@ -115,6 +114,16 @@ function FrameSelection(): JSX.Element {
         touchCardWidth = Math.max(160, Math.min(380, previewH * (sample.canvasWidth / sample.canvasHeight) + 28))
     }
     const cardSpacing = isPortrait ? 500 : touch ? touchCardWidth * 1.3 : 540
+    // Touch: phone-gallery swipe (1:1 follow, fling over several frames, one settling spring)
+    const { swipe, gliding } = useMomentumSwipe({
+        enabled: touch && many,
+        index: focusedIndex,
+        count: displayFrames.length,
+        spacing: cardSpacing,
+        onSettle: setFocusedIndex
+    })
+    const cardSpring = { type: 'spring' as const, stiffness: 300, damping: 26 }
+    const glide = gliding()
 
     return (
         <motion.div
@@ -137,17 +146,6 @@ function FrameSelection(): JSX.Element {
                 </div>
                 <button onClick={handleBack} className={styles.backButton}>Batal</button>
             </header>
-
-            {/* Touch booth: how to browse/pick, right above the cards */}
-            {touch && displayFrames.length > 0 && (
-                <p className={styles.touchGuide}>
-                    <svg viewBox="0 0 48 48" className={styles.doubleTap} aria-hidden="true">
-                        <circle className={styles.tapRing} cx="24" cy="24" r="10" fill="none" stroke="#ffffff" strokeWidth="4" />
-                        <circle cx="24" cy="24" r="7" fill="#ffffff" stroke="#00113a" strokeWidth="3" />
-                    </svg>
-                    {many ? 'Geser untuk lihat frame lain, ketuk frame untuk memilih' : 'Ketuk frame untuk memilih'}
-                </p>
-            )}
 
             <main className={styles.content} ref={contentRef}>
                 {displayFrames.length === 0 ? (
@@ -172,8 +170,8 @@ function FrameSelection(): JSX.Element {
                                 const zIndex = isFocused ? 20 : 10 - Math.abs(offset)
                                 const translateX = offset * cardSpacing
 
-                                // Don't render items that are too far away offscreen
-                                if (Math.abs(offset) > 3) return null
+                                // Don't render items that are too far away offscreen (a fling can carry the strip further)
+                                if (Math.abs(offset) > (touch ? 6 : 3)) return null
 
                                 return (
                                     <motion.div
@@ -201,11 +199,8 @@ function FrameSelection(): JSX.Element {
                                             opacity,
                                             zIndex
                                         }}
-                                        transition={{
-                                            type: 'spring',
-                                            stiffness: 300,
-                                            damping: 26
-                                        }}
+                                        // After a swipe the strip itself glides; cards take their new x at once
+                                        transition={glide ? { ...cardSpring, x: { duration: 0 } } : cardSpring}
                                     >
                                         {/* Number matches the printed frame samples shown in the queue */}
                                         <div className={styles.frameNumberBadge}>{index + 1}</div>
@@ -275,6 +270,16 @@ function FrameSelection(): JSX.Element {
                 </div>
             )}
 
+            {/* Touch booth: how to browse/pick, big and at the bottom so it is read after the cards */}
+            {touch && displayFrames.length > 0 && (
+                <p className={styles.touchGuide}>
+                    <svg viewBox="0 0 48 48" className={styles.doubleTap} aria-hidden="true">
+                        <circle className={styles.tapRing} cx="24" cy="24" r="10" fill="none" stroke="#ff4500" strokeWidth="4" />
+                        <circle cx="24" cy="24" r="7" fill="#ff4500" stroke="#00113a" strokeWidth="3" />
+                    </svg>
+                    {many ? 'Geser untuk lihat frame lain, ketuk frame untuk memilih' : 'Ketuk frame untuk memilih'}
+                </p>
+            )}
 
             <ConfirmBackHomeModal
                 isOpen={isConfirmModalOpen}

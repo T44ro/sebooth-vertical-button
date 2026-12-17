@@ -27,7 +27,7 @@ async function applyDigitalZoom(imagePath: string): Promise<void> {
         await sharp(imagePath)
             .extract({ left: Math.floor((meta.width - width) / 2), top: Math.floor((meta.height - height) / 2), width, height })
             .withMetadata()
-            .jpeg({ quality: 95 })
+            .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
             .toFile(tmp)
         await rename(tmp, imagePath)
     } catch (e) {

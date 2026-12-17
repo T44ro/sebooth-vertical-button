@@ -4,13 +4,14 @@ import { motion } from 'framer-motion'
 import { useFrameStore, useAppConfig, useFilterStore, useSessionStore, useEventSessionStore } from '../stores'
 import { DEFAULT_VIEW_ZOOM, WIDE_VIEW_ZOOM, isWideView } from '@shared/viewZoom'
 import { AppConfig, ExposurePreset, FrameConfig, PhotoSlot, PrinterDevice, ChromaKeyConfig } from '@shared/types'
-import { CANON_ISO, CANON_SHUTTER, DEFAULT_EXPOSURE_PRESETS } from '@shared/canonExposure'
+import { CANON_AV, CANON_ISO, CANON_SHUTTER, DEFAULT_EXPOSURE_PRESETS } from '@shared/canonExposure'
 import { v4 as uuidv4 } from 'uuid'
 import { apiHelper, isElectron } from '../lib/apiHelper'
 import { getSessionHistory, SessionHistoryItem, getSupabase } from '../lib/supabase'
 import { ConfirmBackHomeModal } from '../components/ConfirmBackHomeModal'
 import { ChromaKeyModal } from '../components/ChromaKeyModal/ChromaKeyModal'
 import { EventSessionTab } from '../components/EventSessionTab/EventSessionTab'
+import { CameraTestPanel } from '../components/CameraTestPanel/CameraTestPanel'
 import styles from './AdminDashboard.module.css'
 import { SeboothLogo } from '../components/brand/SeboothLogo'
 import { AmbientArt, AMBIENT_PALETTES, DEFAULT_AMBIENT_ART } from '../components/brand/AmbientArt'
@@ -69,9 +70,10 @@ function AdminDashboard(): JSX.Element {
         setExposureStatus('Memasang ke kamera...')
         const iso = await window.api.camera.setProperty('iso', preset.iso)
         const shutter = await window.api.camera.setProperty('shutterspeed', preset.shutter)
-        setExposureStatus(iso.data && shutter.data
-            ? `Terpasang: ISO ${preset.iso}, ${preset.shutter}`
-            : 'Gagal memasang. Pastikan kamera menyala, terhubung, dan dial di mode M.')
+        const av = preset.aperture ? await window.api.camera.setProperty('aperture', preset.aperture) : { data: true }
+        setExposureStatus(iso.data && shutter.data && av.data
+            ? `Terpasang: ISO ${preset.iso}, ${preset.shutter}${preset.aperture ? `, f/${preset.aperture}` : ''}`
+            : 'Gagal memasang. Pastikan kamera menyala, terhubung, dial di mode M, dan lensa mendukung aperture itu.')
     }
     const liveViewTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -1969,6 +1971,19 @@ function AdminDashboard(): JSX.Element {
                             </div>
 
                             <div className={styles.timerCard}>
+                                <h3>Retake</h3>
+                                <p>Kapan pelanggan bisa mengulang foto (mode konser selalu di akhir)</p>
+                                <select
+                                    value={config.retakeMode || 'end'}
+                                    onChange={(e) => updateConfig({ retakeMode: e.target.value as 'end' | 'afterShot' })}
+                                    style={{ width: '100%', padding: '10px', fontSize: '14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-tertiary)', color: 'white', marginTop: '12px' }}
+                                >
+                                    <option value="end">Retake di akhir (halaman review)</option>
+                                    <option value="afterShot">Retake tepat setelah tiap foto</option>
+                                </select>
+                            </div>
+
+                            <div className={styles.timerCard}>
                                 <h3>Session Timeout</h3>
                                 <p>Auto-reset session after inactivity (seconds)</p>
                                 <div className={styles.timerInput}>
@@ -2450,7 +2465,7 @@ function AdminDashboard(): JSX.Element {
                                         style={{ width: '20px', height: '20px' }}
                                     />
                                     <div>
-                                        <div style={{ fontWeight: 'bold', fontSize: '16px' }}>Cloud Server (Supabase/Google Drive)</div>
+                                        <div style={{ fontWeight: 'bold', fontSize: '16px' }}>Cloud Server (Supabase/Google Cloud Storage)</div>
                                         <div style={{ fontSize: '13px', color: '#6b7280', marginTop: '4px' }}>Guests need internet access to download files. QR code points to an online web gallery.</div>
                                         {(config.sharingMode === 'cloud' || !config.sharingMode) && (
                                             <div style={{ marginTop: '12px' }}>
@@ -2684,27 +2699,6 @@ function AdminDashboard(): JSX.Element {
                                             >
                                                 {cameraConnecting ? '⏳ Connecting...' : cameraConnected ? '✅ Connected' : 'Connect Camera'}
                                             </button>
-                                            <button
-                                                onClick={async () => {
-                                                    setCaptureTestResult('⏳ Triggering shutter...')
-                                                    try {
-                                                        const result = await window.api.camera.capture('test_edsdk')
-                                                        if (result.success && result.data?.success) {
-                                                            setCaptureTestResult(`✅ Capture berhasil! File: ${result.data.imagePath}`)
-                                                        } else {
-                                                            setCaptureTestResult(`❌ ${result.data?.error || result.error || 'Capture gagal'}`)
-                                                        }
-                                                    } catch (e: any) {
-                                                        setCaptureTestResult(`❌ ${e.message}`)
-                                                    }
-                                                }}
-                                                style={{
-                                                    padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
-                                                    background: '#dc2626', color: 'white', border: 'none', fontSize: '13px', fontWeight: 'bold'
-                                                }}
-                                            >
-                                                Test Capture
-                                            </button>
                                         </div>
                                     </div>
 
@@ -2720,25 +2714,58 @@ function AdminDashboard(): JSX.Element {
                                     )}
 
                                     <div style={{ marginTop: '12px', padding: '14px', background: 'rgba(0,0,0,0.2)', borderRadius: '8px' }}>
-                                        <h4 style={{ margin: 0, color: '#e5e7eb' }}>Eksposur kamera</h4>
-                                        <p style={{ margin: '4px 0 10px', fontSize: '12px', color: '#9ca3af' }}>
-                                            Template memasang ISO dan shutter dari program, juga setiap kamera tersambung. Dial kamera harus di mode M. Aperture tetap diatur dari kamera.
-                                        </p>
-                                        <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
-                                            {(['manual', 'indoor', 'outdoor'] as const).map(name => (
-                                                <button
-                                                    key={name}
-                                                    onClick={() => {
-                                                        updateConfig({ exposurePreset: name })
-                                                        if (name === 'manual') setExposureStatus('Mengikuti pengaturan di kamera.')
-                                                        else applyExposure(config.exposurePresets?.[name] ?? DEFAULT_EXPOSURE_PRESETS[name])
-                                                    }}
-                                                    style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '13px', color: 'white', background: (config.exposurePreset ?? 'manual') === name ? '#fe6b00' : '#374151' }}
-                                                >
-                                                    {name === 'manual' ? 'Dari kamera' : name === 'indoor' ? 'Indoor' : 'Outdoor'}
-                                                </button>
-                                            ))}
-                                        </div>
+                                        {(() => {
+                                            const appControl = config.exposurePreset === 'indoor' || config.exposurePreset === 'outdoor'
+                                            return (
+                                                <>
+                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                                                        <div>
+                                                            <h4 style={{ margin: 0, color: '#e5e7eb' }}>Atur kamera dari aplikasi</h4>
+                                                            <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#9ca3af' }}>
+                                                                {appControl
+                                                                    ? 'Aplikasi memasang ISO, shutter, dan aperture setiap kamera tersambung, plus mengurangi grain di foto (ISO 800 ke atas). Dial kamera harus di mode M.'
+                                                                    : 'Mati: semua pengaturan ikut dari kamera, foto tidak diolah ulang untuk grain.'}
+                                                            </p>
+                                                        </div>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+                                                            <span className={styles.toggleLabel}>{appControl ? 'Aktif' : 'Nonaktif'}</span>
+                                                            <label className={styles.toggleSwitch}>
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={appControl}
+                                                                    onChange={(e) => {
+                                                                        if (!e.target.checked) {
+                                                                            updateConfig({ exposurePreset: 'manual' })
+                                                                            setExposureStatus('Mengikuti pengaturan di kamera.')
+                                                                        } else {
+                                                                            updateConfig({ exposurePreset: 'indoor' })
+                                                                            applyExposure(config.exposurePresets?.indoor ?? DEFAULT_EXPOSURE_PRESETS.indoor)
+                                                                        }
+                                                                    }}
+                                                                />
+                                                                <span className={styles.toggleSlider}></span>
+                                                            </label>
+                                                        </div>
+                                                    </div>
+                                                    {appControl && (
+                                                        <div style={{ display: 'flex', gap: '8px', margin: '12px 0 10px' }}>
+                                                            {(['indoor', 'outdoor'] as const).map(name => (
+                                                                <button
+                                                                    key={name}
+                                                                    onClick={() => {
+                                                                        updateConfig({ exposurePreset: name })
+                                                                        applyExposure(config.exposurePresets?.[name] ?? DEFAULT_EXPOSURE_PRESETS[name])
+                                                                    }}
+                                                                    style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '13px', color: 'white', background: config.exposurePreset === name ? '#fe6b00' : '#374151' }}
+                                                                >
+                                                                    {name === 'indoor' ? 'Indoor' : 'Outdoor'}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </>
+                                            )
+                                        })()}
                                         {(config.exposurePreset === 'indoor' || config.exposurePreset === 'outdoor') && (() => {
                                             const name = config.exposurePreset
                                             const presets = config.exposurePresets ?? DEFAULT_EXPOSURE_PRESETS
@@ -2749,20 +2776,34 @@ function AdminDashboard(): JSX.Element {
                                             }
                                             const selectStyle = { width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: '#1a1a2e', color: 'white', fontSize: '13px' }
                                             return (
-                                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                                                    <label style={{ fontSize: '12px', color: '#d4d4d8' }}>
-                                                        ISO
-                                                        <select style={selectStyle} value={current.iso} onChange={(e) => change({ ...current, iso: e.target.value })}>
-                                                            {Object.keys(CANON_ISO).map(v => <option key={v} value={v}>{v}</option>)}
-                                                        </select>
-                                                    </label>
-                                                    <label style={{ fontSize: '12px', color: '#d4d4d8' }}>
-                                                        Shutter speed
-                                                        <select style={selectStyle} value={current.shutter} onChange={(e) => change({ ...current, shutter: e.target.value })}>
-                                                            {Object.keys(CANON_SHUTTER).map(v => <option key={v} value={v}>{v}</option>)}
-                                                        </select>
-                                                    </label>
-                                                </div>
+                                                <>
+                                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                                                        <label style={{ fontSize: '12px', color: '#d4d4d8' }}>
+                                                            ISO
+                                                            <select style={selectStyle} value={current.iso} onChange={(e) => change({ ...current, iso: e.target.value })}>
+                                                                {Object.keys(CANON_ISO).map(v => <option key={v} value={v}>{v}</option>)}
+                                                            </select>
+                                                        </label>
+                                                        <label style={{ fontSize: '12px', color: '#d4d4d8' }}>
+                                                            Shutter speed
+                                                            <select style={selectStyle} value={current.shutter} onChange={(e) => change({ ...current, shutter: e.target.value })}>
+                                                                {Object.keys(CANON_SHUTTER).map(v => <option key={v} value={v}>{v}</option>)}
+                                                            </select>
+                                                        </label>
+                                                        <label style={{ fontSize: '12px', color: '#d4d4d8' }}>
+                                                            Aperture
+                                                            <select style={selectStyle} value={current.aperture ?? ''} onChange={(e) => change({ ...current, aperture: e.target.value })}>
+                                                                <option value="">Dari kamera</option>
+                                                                {Object.keys(CANON_AV).map(v => <option key={v} value={v}>f/{v}</option>)}
+                                                            </select>
+                                                        </label>
+                                                    </div>
+                                                    <p style={{ margin: '8px 0 0', fontSize: '12px', color: '#9ca3af' }}>
+                                                        {Number(current.iso) >= 800
+                                                            ? 'Pengurang grain aktif. Grain paling hilang kalau ISO diturunkan: buka aperture (angka f lebih kecil) atau tambah lampu.'
+                                                            : 'ISO rendah: foto tidak perlu pengurang grain.'}
+                                                    </p>
+                                                </>
                                             )
                                         })()}
                                         {exposureStatus && <p style={{ margin: '10px 0 0', fontSize: '12px', color: '#d4d4d8' }}>{exposureStatus}</p>}
@@ -3149,6 +3190,8 @@ function AdminDashboard(): JSX.Element {
                                         {isLoadingDevices ? '...' : 'REFRESH'}
                                     </button>
                                 </div>
+
+                                <CameraTestPanel />
 
                                 {/* Camera Tilt / Rotation Controls in Camera Tab */}
                                 <div style={{ marginTop: '20px', paddingTop: '15px', borderTop: '1px dashed var(--color-border)' }}>

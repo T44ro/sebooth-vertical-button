@@ -27,6 +27,7 @@ export interface CameraSettings {
 export interface ExposurePreset {
     iso: string     // label from CANON_ISO, e.g. '3200'
     shutter: string // label from CANON_SHUTTER, e.g. '1/100'
+    aperture?: string // label from CANON_AV, e.g. '4'; empty = leave the camera's aperture
 }
 
 export interface CameraPropertyValues {
@@ -180,6 +181,9 @@ export interface AmbientArtSettings {
 export interface AppConfig {
     countdownDuration: number // seconds
     previewDuration: number // seconds
+    // When retakes are offered: 'end' = on /photo-review after all shots (default), 'afterShot' = right after
+    // each shot (tap/2 = retake, 3 = next pose). Concert mode always uses 'end'.
+    retakeMode?: 'end' | 'afterShot'
     sessionTimeout: number // seconds (legacy, kept for compatibility)
     activeFrameIds: string[]  // Multiple frames can be active
     timerEnabled: boolean // Enable/disable countdown timer

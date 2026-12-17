@@ -5,6 +5,7 @@ import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
 import { listLocalStrips, localSessionsDir } from './SessionArchive'
+import { writeFileAtomic } from '../lib/atomicWrite'
 
 export interface RemotePrintRequest {
     imageData: string      // base64 data URL
@@ -99,7 +100,7 @@ export class RemotePrintService {
             console.warn(`[RemotePrintService] Print server unreachable, queueing job ${request.sessionId}:`, err.message)
         }
         try {
-            fs.writeFileSync(path.join(this.pendingDir(), `${request.sessionId}.json`), JSON.stringify(request))
+            writeFileAtomic(path.join(this.pendingDir(), `${request.sessionId}.json`), JSON.stringify(request))
             return { success: true, queued: true }
         } catch (e: any) {
             return { success: false, error: `Gagal menyimpan antrean cetak: ${e.message}` }
@@ -120,7 +121,15 @@ export class RemotePrintService {
                 .sort((a, b) => a.t - b.t)
             for (const { f } of files) {
                 const full = path.join(dir, f)
-                const request = JSON.parse(fs.readFileSync(full, 'utf8')) as RemotePrintRequest
+                let request: RemotePrintRequest
+                try {
+                    request = JSON.parse(fs.readFileSync(full, 'utf8'))
+                } catch (e) {
+                    // One unreadable file used to stop every print behind it: set it aside for staff and go on
+                    console.error(`[RemotePrintService] Unreadable queued job ${f}:`, (e as Error).message)
+                    fs.renameSync(full, `${full}.bad`)
+                    continue
+                }
                 try {
                     const result = await this.httpPost(`${this.serverUrl}/api/remote-print`, request, 15000)
                     if (!result?.success) break

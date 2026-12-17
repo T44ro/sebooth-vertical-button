@@ -43,12 +43,10 @@ function PaymentGateway(): JSX.Element {
     useEffect(() => {
         if (payment.status !== 'pending') return
 
-        let targetTime: number
-        if (payment.expiredDatetime) {
-            targetTime = new Date(payment.expiredDatetime).getTime()
-        } else {
-            targetTime = Date.now() + (config.paymentTimeout || 300) * 1000
-        }
+        // Show the time the booth really waits: the gateway may allow 60 minutes, this page leaves after paymentTimeout.
+        // An expiry in a format Date cannot read gives NaN, hence the || Infinity.
+        const gatewayEnd = (payment.expiredDatetime && new Date(payment.expiredDatetime).getTime()) || Infinity
+        const targetTime = Math.min(gatewayEnd, Date.now() + (config.paymentTimeout || 300) * 1000)
 
         const updateTimer = () => {
             const diff = Math.max(0, Math.floor((targetTime - Date.now()) / 1000))
@@ -91,6 +89,7 @@ function PaymentGateway(): JSX.Element {
 
     // Create QRIS order
     const createOrder = async (): Promise<void> => {
+        if (isCreatingOrder) return // a second press would create a second bill
         const isDoku = config.paymentGateway === 'doku'
         // Gateway keys are checked in main (or held by the server with Booth Guard); errors surface below
 
@@ -260,6 +259,11 @@ function PaymentGateway(): JSX.Element {
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+            if (isCreatingOrder) return // the order already has its price: no more changes to the quantity
+            if (!activeFrame) { // never bill without a frame: the session could not start after paying
+                if (e.key === '3') navigate('/frames')
+                return
+            }
 
             if (e.key === '1') {
                 e.preventDefault()
@@ -283,11 +287,13 @@ function PaymentGateway(): JSX.Element {
         }
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [additionalPrints, payment.status, createOrder, config.flipbookEnabled, isFlipbook])
+    }, [additionalPrints, payment.status, createOrder, config.flipbookEnabled, isFlipbook, isCreatingOrder, activeFrame, navigate])
 
     // Rail labels for the physical buttons (the handler above already maps 1/2/3); touch has its own buttons
     useButtonHints(
-        payment.status === 'idle' ? {
+        !activeFrame ? { 3: { label: 'Pilih frame', primary: true, onScreen: true } }
+        : isCreatingOrder ? {}
+        : payment.status === 'idle' ? {
             1: config.flipbookEnabled
                 ? { label: isFlipbook ? 'Paket strip' : 'Paket flipbook', onScreen: true }
                 : additionalPrints > 0 ? { label: 'Kurangi cetak', onScreen: true } : null,
@@ -317,10 +323,12 @@ function PaymentGateway(): JSX.Element {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
         >
+            {/* key: the full time starts again once the QR is up; off after paying, so a paid customer is never sent home */}
             <SessionTimer
+                key={payment.orderId || 'choose'}
                 duration={config.paymentTimeout}
                 onTimeout={handleTimeout}
-                enabled={config.sessionTimerEnabled}
+                enabled={config.sessionTimerEnabled && payment.status !== 'success'}
                 label="Bayar"
             />
 
