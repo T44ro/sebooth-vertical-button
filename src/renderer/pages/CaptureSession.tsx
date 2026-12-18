@@ -908,6 +908,7 @@ function CaptureSession(): JSX.Element {
     cameraErrorRef.current = cameraError
 
     // Handle ready button
+    const retakeAtRef = useRef(0)
     const handleReady = (): void => {
         if (!cameraReadyRef.current) {
             // Button 3 on the error overlay = "Coba lagi"
@@ -915,6 +916,8 @@ function CaptureSession(): JSX.Element {
             else console.warn('[CaptureSession] Ignoring shutter press: camera preview not ready yet')
             return
         }
+        // The second half of a double tap on the shot only opens the live preview, it must not start the countdown
+        if (Date.now() - retakeAtRef.current < 600) return
         const next = getNextEmptySlot()
         if (next) {
             startCountdown(next.index)
@@ -925,31 +928,24 @@ function CaptureSession(): JSX.Element {
     }
 
     // Retake mode 'afterShot': 3 = next pose (or on to review after the last one)
-    const autoShootRef = useRef<number | null>(null)
     const continueAfterShot = (): void => {
         setCaptureState('idle')
         const next = getNextEmptySlot()
         if (next) setCurrentSlotIndex(next.index)
     }
-    // Tap / 2 = retake this pose: drop the shot and count down again for the same slot as soon as the
-    // preview stream is back (webcam modes reopen it in 'idle'; the countdown needs it for the live photo)
+    // Tap / 2 = retake this pose: drop the shot and go back to the live preview for the same slot, so the
+    // customer can pose first. The countdown starts on the next tap / 3 (handleReady).
     const retakeShot = (): void => {
         const slot = currentFrame?.slots[currentSlotIndex]
         if (!slot) return
         useSessionStore.getState().removePhoto(slot.id)
-        autoShootRef.current = currentSlotIndex
+        retakeAtRef.current = Date.now()
         setCaptureState('idle')
     }
     const continueAfterShotRef = useRef(continueAfterShot)
     continueAfterShotRef.current = continueAfterShot
     const retakeShotRef = useRef(retakeShot)
     retakeShotRef.current = retakeShot
-    useEffect(() => {
-        if (captureState !== 'idle' || !cameraReady || autoShootRef.current === null) return
-        const idx = autoShootRef.current
-        autoShootRef.current = null
-        startCountdown(idx)
-    }, [captureState, cameraReady, startCountdown])
 
     // Check if all non-duplicate slots are filled
     // No frame (or a frame without slots): [].every() is true, which used to bounce to /photo-review and back forever

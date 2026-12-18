@@ -41,6 +41,7 @@ function PhotoReviewPage(): JSX.Element | null {
     const containerRef = useRef<HTMLDivElement>(null)
     const bottomRef = useRef<HTMLDivElement>(null)
     const bottomSize = useElementSize(bottomRef)
+    const previewSize = useElementSize(containerRef)
     const touch = useInputMode() === 'touch'
     const single = touch || config.appOrientation === 'portrait'
     // Mirror is chosen here, before the filter. Touch: button in the header. Button booth: three keys cannot hold
@@ -84,24 +85,16 @@ function PhotoReviewPage(): JSX.Element | null {
     const currentPanX = activePhoto?.panX || 0
     const currentPanY = activePhoto?.panY || 0
 
-    // Calculate scale factor for top frame preview
+    // Scale factor for the strip preview. Follows the measured box: the touch dock appears after the first
+    // render and shrinks it without a window resize, which used to cut off the top and bottom of the strip.
     useEffect(() => {
-        const updateScale = () => {
-            if (!containerRef.current || !sessionFrame) return
-            const containerW = containerRef.current.clientWidth
-            const containerH = containerRef.current.clientHeight
-            if (!containerW || !containerH) return
-
-            const scaleX = (containerW - 24) / sessionFrame.canvasWidth
-            const scaleY = (containerH - 24) / sessionFrame.canvasHeight
-            const computedScale = Math.min(scaleX, scaleY, 1)
-            setScale(computedScale)
-        }
-
-        updateScale()
-        window.addEventListener('resize', updateScale)
-        return () => window.removeEventListener('resize', updateScale)
-    }, [sessionFrame, onStrip])
+        if (!sessionFrame || !previewSize.width || !previewSize.height) return
+        setScale(Math.min(
+            (previewSize.width - 24) / sessionFrame.canvasWidth,
+            (previewSize.height - 24) / sessionFrame.canvasHeight,
+            1
+        ))
+    }, [sessionFrame, previewSize.width, previewSize.height])
 
     // Slide navigation
     const handlePrevSlide = useCallback(() => {
