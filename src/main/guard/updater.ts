@@ -12,6 +12,10 @@ import { printQueueService } from '../services/PrintQueueService'
 // and require "<installer>.sig" signed by the offline release key pinned in guardPins. Write access to
 // the bucket alone therefore cannot push code to the booths.
 
+// Google's servers offer QUIC (UDP), which venue networks and hotspots break mid-download: the 180 MB installer
+// failed with ERR_QUIC_PROTOCOL_ERROR. Plain TCP instead. Must run before app ready, hence at import.
+app.commandLine.appendSwitch('disable-quic')
+
 export interface UpdateState {
     state: 'idle' | 'checking' | 'downloading' | 'verifying' | 'installing' | 'current' | 'failed'
     version?: string
