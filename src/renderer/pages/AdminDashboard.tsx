@@ -18,6 +18,7 @@ import { SeboothLogo } from '../components/brand/SeboothLogo'
 import { AmbientArt, AMBIENT_PALETTES, DEFAULT_AMBIENT_ART } from '../components/brand/AmbientArt'
 import { Address, Button, Choice, Group, Help, Nested, NumberRow, RangeRow, Row, SelectRow, StatusText, Table, TextRow, ToggleRow, type Status } from '../components/Settings/Settings'
 import { CameraTilt, Icon, OrientationArt, RailArt } from '../components/Settings/art'
+import { RailCalibrator } from '../components/RailCalibrator/RailCalibrator'
 
 type DragMode = 'move' | 'resize-se' | 'resize-sw' | 'resize-ne' | 'resize-nw' | 'rotate' | null
 
@@ -1057,6 +1058,7 @@ function AdminDashboard(): JSX.Element {
     const art = { ...DEFAULT_AMBIENT_ART, ...config.landingArt }
     const setArt = (patch: Partial<typeof art>) => updateConfig({ landingArt: { ...art, ...patch } })
     const railPositions = config.buttonRailPositions || [22, 50, 78]
+    const [railCalibrating, setRailCalibrating] = useState(false)
     const printMode = config.printServerEnabled ? 'server' : config.printClientEnabled ? 'client' : 'local'
     const exposure = config.exposurePreset === 'indoor' || config.exposurePreset === 'outdoor' ? config.exposurePreset : 'manual'
 
@@ -1791,6 +1793,18 @@ function AdminDashboard(): JSX.Element {
                                 checked={config.buttonRailEnabled !== false}
                                 onChange={(on) => updateConfig({ buttonRailEnabled: on })}
                             />
+                            {config.buttonRailEnabled !== false && isElectron && (
+                                <Row title="Sejajarkan di layar booth" note="Tekan tombol asli, lalu geser angkanya sampai lurus. Lakukan sekali setiap booth dipasang.">
+                                    <Button onClick={() => setRailCalibrating(true)}>Sejajarkan</Button>
+                                </Row>
+                            )}
+                            {railCalibrating && (
+                                <RailCalibrator
+                                    positions={railPositions}
+                                    onChange={(next) => updateConfig({ buttonRailPositions: next })}
+                                    onClose={() => setRailCalibrating(false)}
+                                />
+                            )}
                             {config.buttonRailEnabled !== false && (
                                 <div className={styles.artEditor}>
                                     <div className={styles.railPreview}><RailArt positions={railPositions} /></div>

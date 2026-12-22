@@ -18,9 +18,9 @@ export class ConfigService {
         timerEnabled: true,
         printerEnabled: false,
         printerName: '',
-        frameSelectionTimeout: 60,
-        captureTimeout: 120,
-        postProcessingTimeout: 90,
+        frameSelectionTimeout: 180,
+        captureTimeout: 300,
+        postProcessingTimeout: 180,
         sessionTimerEnabled: true,
         paymentEnabled: false,
         paymentGateway: 'midtrans',
@@ -46,6 +46,7 @@ export class ConfigService {
         cameraRotation: 0,
         mirrorOutput: true,
         mirrorSelfie: true,
+        longTimeouts: true,
         customBgLandscape: '',
         customBgPortrait: '',
         customBgLandscapeType: undefined,
@@ -132,6 +133,13 @@ export class ConfigService {
                 // One-time: selfie view became the default. Reads diskConfig because `merged` already has the new flag.
                 if (!diskConfig.mirrorSelfie) {
                     merged.mirrorOutput = true
+                    this.saveConfig()
+                }
+                // One-time: guests ran out of time on the old limits. Only values still at the old default change.
+                if (!diskConfig.longTimeouts) {
+                    if (merged.frameSelectionTimeout === 60) merged.frameSelectionTimeout = this.defaultConfig.frameSelectionTimeout
+                    if (merged.captureTimeout === 120) merged.captureTimeout = this.defaultConfig.captureTimeout
+                    if (merged.postProcessingTimeout === 90) merged.postProcessingTimeout = this.defaultConfig.postProcessingTimeout
                     this.saveConfig()
                 }
             } else {

@@ -65,12 +65,12 @@ Browser/iPad (remote admin) ──fetch──> main/server.ts (Express :5050) �
 | `/loket` | `PickupCounter.tsx` | dashboard loket (juga dari HP: `http://<ip>:5050/#/loket`): cari kode, filter status/booth, tandai diambil, cetak ulang (satu/semua gagal), status booth via heartbeat. Selalu lewat HTTP `/api/print/*` di `server.ts` |
 | `/review` | `ReviewSession.tsx` (340) | carousel filter, mirror |
 | `/output` | `OutputPage.tsx` (890) | carousel strip/GIF/live photo, generate output |
-| `/sharing` | `SharingPage.tsx` (225) | QR besar, tombol print/home |
-| `/printing` | `PrintingPage.tsx` (245) | kirim ke print queue |
+| `/sharing` | `SharingPage.tsx` | QR 60 dtk + cetak di halaman yang sama (`lib/printStrip.ts`): pembayaran nyala = cetak otomatis, mati = pilih jumlah lewat 1/2/3 |
+| `/printing` | `PrintingPage.tsx` | hanya concert (dari `/finalize`): kirim ke print queue, layar kode loket |
 | `/gallery` | `GalleryPage.tsx` (304) | galeri lokal |
 | `/admin` | `AdminDashboard.tsx` (2052) | menu samping: event, history, queue / flow, frames, filters, payment, sharing / camera, printer, display, system |
 
-Komponen: `ConfirmBackHomeModal`, `EmailModal`, `PrintQuantityModal`, `QRCodeModal`, `SessionTimer`.
+Komponen: `ConfirmBackHomeModal`, `EmailModal`, `QRCodeModal`, `SessionTimer`, `RailCalibrator` (Admin → Tampilan: sejajarkan angka rail dengan tombol asli).
 
 ## IPC (`ns:action`)
 - **camera**: connect disconnect list status capture burst start-/stop-liveview get-liveview-url get-/set-property get-available-values start-/stop-recording-live-photo use-canon-edsdk use-direct-ptp use-mock use-real

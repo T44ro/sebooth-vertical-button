@@ -1,26 +1,34 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion } from 'framer-motion'
 import QRCode from 'react-qr-code'
 import { useSessionStore, useAppConfig, useQueueStore, useEventSessionStore } from '../stores'
-import { PrintQuantityModal } from '../components/PrintQuantityModal'
-import { ConfirmBackHomeModal } from '../components/ConfirmBackHomeModal'
+import { SessionTimer } from '../components/SessionTimer'
 import styles from './SharingPage.module.css'
 import { useButtonHints } from '../components/ButtonRail/ButtonRail'
 import { getQRUrl } from '../lib/composite'
+import { printStrip } from '../lib/printStrip'
+
+// How long the QR stays up (again after pressing print), then the booth is free for the next guest
+const QR_SECONDS = 60
 
 function SharingPage(): JSX.Element {
     const navigate = useNavigate()
     const { currentSession, endSession } = useSessionStore()
     const { config } = useAppConfig()
-    const { activeTicketNumber, activeTicketId, reset: resetQueue } = useQueueStore()
-    const { activeEvent } = useEventSessionStore()
+    const { activeTicketNumber, reset: resetQueue } = useQueueStore()
+    const { activeEvent, recordPrint } = useEventSessionStore()
 
     const [qrUrl, setQrUrl] = useState<string | null>(null)
     const [isGenerating, setIsGenerating] = useState(true)
     const [error, setError] = useState<string | null>(null)
-    const [isPrintModalOpen, setIsPrintModalOpen] = useState(false)
-    const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false)
+    const [printState, setPrintState] = useState<'off' | 'printing' | 'sent' | 'queued' | 'failed'>('off')
+    const [printError, setPrintError] = useState('')
+    const printStarted = useRef(false)
+    // Paid quantity; startSession defaults to 2 (one sheet)
+    const [quantity, setQuantity] = useState(currentSession?.printQuantity || 2)
+    // Payment on: the number is already paid for, so it prints by itself. Off: the guest picks it here, QR in view.
+    const choosing = config.printerEnabled && !config.paymentEnabled && printState === 'off'
 
     useEffect(() => {
         if (!currentSession) {
@@ -29,6 +37,11 @@ function SharingPage(): JSX.Element {
         }
 
         generateQR()
+        // The ref: this effect runs again when the QR settings change (and twice in dev), the strip prints once
+        if (config.printerEnabled && config.paymentEnabled && !printStarted.current) {
+            printStarted.current = true
+            handlePrint()
+        }
     }, [currentSession?.id, currentSession?.cloudSessionId, config.sharingMode, config.cloudPortalUrl, navigate])
 
     const generateQR = async () => {
@@ -49,27 +62,20 @@ function SharingPage(): JSX.Element {
         }
     }
 
-    const handlePrint = () => {
-        // startSession defaults printQuantity to 2, so only treat it as "already paid" when payment is on;
-        // otherwise always let the customer pick how many (multiples of 2, one sheet = 2 strips).
-        const paidQuantity = config.paymentEnabled ? currentSession?.printQuantity : undefined
-        if (paidQuantity && paidQuantity > 0) {
-            console.log('[SharingPage] Paid quantity found from Payment Gateway:', paidQuantity)
-            console.log('[SharingPage] Navigating to /printing directly with printQuantity:', paidQuantity)
-            navigate('/printing', { state: { printQuantity: paidQuantity } })
-        } else {
-            setIsPrintModalOpen(true)
+    const handlePrint = async () => {
+        if (!currentSession) return
+        setPrintState('printing')
+        const result = await printStrip(config, currentSession, quantity)
+        if (!result.success) {
+            setPrintError(result.error || 'Gagal mencetak')
+            setPrintState('failed')
+            return
         }
+        recordPrint(quantity)
+        setPrintState(result.queued ? 'queued' : 'sent')
     }
 
-    const handlePrintConfirm = (quantity: number) => {
-        console.log('[SharingPage] handlePrintConfirm called with quantity:', quantity)
-        console.log('[SharingPage] Navigating to /printing with state:', { printQuantity: quantity })
-        // Navigate to the printing page with quantity
-        navigate('/printing', { state: { printQuantity: quantity } })
-    }
-
-    // Never awaited by the buttons: offline it retries for up to 47 s and the booth would look frozen
+    // Never awaited: offline it retries for up to 47 s and the booth would look frozen
     const sendSessionCompleted = async () => {
         if (config.queueEnabled && config.queueEventId && activeTicketNumber) {
             try {
@@ -86,17 +92,6 @@ function SharingPage(): JSX.Element {
         }
     }
 
-    const handleConfirmBackHome = () => {
-        sendSessionCompleted()
-        endSession()
-        if (config.queueEnabled && config.queueEventId) {
-            resetQueue()
-            navigate('/queue')
-        } else {
-            navigate('/')
-        }
-    }
-
     const handleHome = () => {
         sendSessionCompleted()
         endSession()
@@ -108,31 +103,46 @@ function SharingPage(): JSX.Element {
         }
     }
 
-    useButtonHints({
-        2: { label: 'Selesai' },
-        3: { label: 'Cetak foto', primary: true }
-    })
+    // Once the strip is printing there is nothing to press; only a failed print offers button 3
+    const failed = printState === 'failed'
+    useButtonHints(choosing ? {
+        1: quantity > 2 ? { label: 'Kurangi' } : null,
+        2: { label: 'Tambah cetak' },
+        3: { label: `Cetak ${quantity} foto`, primary: true }
+    } : failed ? { 3: { label: 'Cetak lagi', primary: true } } : {})
 
-    // Keyboard navigation
     useEffect(() => {
+        if (!failed && !choosing) return
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
-            if (isPrintModalOpen || isConfirmModalOpen) return
-
-            if (e.key === '2') {
-                e.preventDefault()
-                handleHome()
-            } else if (e.key === '3') {
-                e.preventDefault()
-                handlePrint()
-            }
+            if (e.key === '3') handlePrint()
+            else if (choosing && e.key === '1') setQuantity(Math.max(2, quantity - 2))
+            else if (choosing && e.key === '2') setQuantity(quantity + 2)
+            else return
+            e.preventDefault()
         }
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [isPrintModalOpen, isConfirmModalOpen, handleHome, handlePrint])
+    }, [failed, choosing, quantity])
+
+    const printLine = {
+        off: '',
+        printing: 'Fotomu sedang dicetak',
+        sent: 'Cetakanmu sedang keluar dari printer',
+        queued: 'Printer sedang tidak terhubung. Cetakanmu dikirim otomatis begitu tersambung.',
+        failed: `${printError.replace(/\.$/, '')}. Panggil petugas booth.`
+    }[printState]
 
     return (
         <div className={styles.container}>
+            {/* Starts once the QR is up, so the guest always gets the full minute to scan it */}
+            <SessionTimer
+                key={printState === 'off' ? 'choose' : 'qr'}
+                duration={QR_SECONDS}
+                onTimeout={handleHome}
+                enabled={!isGenerating}
+                label="Selesai dalam"
+                warningLabel={choosing ? 'Belum dicetak, waktu hampir habis' : 'Scan sekarang, QR segera hilang'}
+            />
             <motion.h1 
                 initial={{ y: -50, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
@@ -175,18 +185,13 @@ function SharingPage(): JSX.Element {
                 ) : null}
             </motion.div>
 
-            <ConfirmBackHomeModal
-                isOpen={isConfirmModalOpen}
-                onClose={() => setIsConfirmModalOpen(false)}
-                onConfirm={handleConfirmBackHome}
-            />
-
-            <PrintQuantityModal
-                isOpen={isPrintModalOpen}
-                onClose={() => setIsPrintModalOpen(false)}
-                onConfirm={handlePrintConfirm}
-                initialQuantity={currentSession?.printQuantity || 2}
-            />
+            {choosing && (
+                <div className={styles.quantity} role="status">
+                    <span className={`kiosk-num ${styles.quantityNum}`}>{quantity}</span>
+                    <span>foto akan dicetak<br /><small>{quantity / 2} lembar, isi 2 strip per lembar</small></span>
+                </div>
+            )}
+            {printLine && <p className={`${styles.printLine} ${failed ? styles.printFailed : ''}`} role="status">{printLine}</p>}
         </div>
     )
 }

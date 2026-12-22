@@ -54,7 +54,7 @@ const STEPS: Record<string, Step[]> = {
     ],
     '/sharing': [
         { line: 'Scan QR pakai kamera HP' },
-        { line: 'Mau dicetak? Ketuk Cetak foto' }
+        { line: 'QR-nya tampil satu menit, scan dulu ya' }
     ],
     '/finalize': [
         { line: 'Cek sekali lagi sebelum dicetak' },

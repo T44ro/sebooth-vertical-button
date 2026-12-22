@@ -243,6 +243,7 @@ export interface AppConfig {
     appOrientation: 'landscape' | 'portrait' // Screen/App layout orientation
     cameraRotation?: 0 | 90 | 180 | 270 // Camera physical tilt/rotation angle (0, 90, 180, 270 deg)
     mirrorOutput: boolean // New sessions start mirrored (selfie view); the customer can switch it off after the shots
+    longTimeouts?: boolean // set once the per-page time limits were raised on booths saved with the old defaults
     mirrorSelfie?: boolean // set once mirrorOutput was switched on for booths saved before it became the default
 
     // Custom Background Settings

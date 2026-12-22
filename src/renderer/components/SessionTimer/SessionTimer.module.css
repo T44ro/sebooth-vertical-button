@@ -21,6 +21,28 @@
     border-color: var(--brand-orange);
 }
 
+/* PORTRAIT (button booth) ONLY: words above the digits, so the bigger chip stays clear of the page title.
+   Landscape keeps one row: the page's own buttons sit right below it. */
+:global(body.app-portrait) .timerOverlay.warning:not(.prominent) {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    height: 92px;
+    border-radius: 28px;
+}
+
+.warning .timerLabel {
+    color: var(--brand-ink);
+}
+
+.warning:not(.prominent) .timerValue {
+    font-size: 34px;
+}
+
+:global(body.app-portrait) .warning:not(.prominent) .timerValue {
+    font-size: 42px;
+}
+
 /* Last 10 seconds: pulse (a live state, switched off for reduced motion) */
 .timerOverlay.urgent {
     animation: pulse 0.8s ease-in-out infinite alternate;
@@ -45,10 +67,6 @@
 
 .prominent .timerValue {
     font-size: 48px;
-}
-
-.prominent.warning .timerLabel {
-    color: #FFFFFF;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import QRCode from 'react-qr-code'
@@ -21,7 +21,7 @@ function PaymentGateway(): JSX.Element {
     const navigate = useNavigate()
     const { activeFrame } = useFrameStore()
     const { config } = useAppConfig()
-    const { startSession, endSession } = useSessionStore()
+    const { startSession } = useSessionStore()
 
     const [additionalPrints, setAdditionalPrints] = useState(0)
     const [payment, setPayment] = useState<PaymentState>({
@@ -161,8 +161,26 @@ function PaymentGateway(): JSX.Element {
         }
     }
 
+    // Paid: start the session once, even if two status checks both report it
+    const paidRef = useRef(false)
+    const handlePaid = (): void => {
+        if (paidRef.current) return
+        paidRef.current = true
+        setIsConfirmModalOpen(false)
+        setPayment(prev => ({ ...prev, status: 'success' }))
+        // Start session and navigate to capture with paid print quantity
+        setTimeout(() => {
+            startPaidSession()
+            navigate('/capture')
+        }, 2000)
+    }
+    // The bill on screen. Going back from the QR clears it but polling goes on: a payment that was already
+    // on its way still starts the session, while "failed"/"expired" of a bill nobody sees is ignored.
+    const orderRef = useRef<string | null>(null)
+
     // Poll for payment status
     const startPolling = (orderId: string): void => {
+        orderRef.current = orderId
         if (pollInterval) clearInterval(pollInterval)
         const isDoku = config.paymentGateway === 'doku'
 
@@ -178,17 +196,11 @@ function PaymentGateway(): JSX.Element {
                         if (status === 'SUCCESS') {
                             clearInterval(interval)
                             setPollInterval(null)
-                            setPayment(prev => ({ ...prev, status: 'success' }))
-
-                            // Start session and navigate to capture with paid print quantity
-                            setTimeout(() => {
-                                startPaidSession()
-                                navigate('/capture')
-                            }, 2000)
+                            handlePaid()
                         } else if (status === 'FAILED') {
                             clearInterval(interval)
                             setPollInterval(null)
-                            setPayment(prev => ({ ...prev, status: 'failed' }))
+                            if (orderRef.current === orderId) setPayment(prev => ({ ...prev, status: 'failed' }))
                         }
                     }
                 } else {
@@ -199,17 +211,11 @@ function PaymentGateway(): JSX.Element {
                     if (data.transaction_status === 'settlement' || data.transaction_status === 'capture') {
                         clearInterval(interval)
                         setPollInterval(null)
-                        setPayment(prev => ({ ...prev, status: 'success' }))
-
-                        // Start session and navigate to capture with paid print quantity
-                        setTimeout(() => {
-                            startPaidSession()
-                            navigate('/capture')
-                        }, 2000)
+                        handlePaid()
                     } else if (data.transaction_status === 'expire' || data.transaction_status === 'cancel') {
                         clearInterval(interval)
                         setPollInterval(null)
-                        setPayment(prev => ({ ...prev, status: 'expired' }))
+                        if (orderRef.current === orderId) setPayment(prev => ({ ...prev, status: 'expired' }))
                     }
                 }
             } catch (err) {
@@ -232,20 +238,24 @@ function PaymentGateway(): JSX.Element {
         navigate('/')
     }, [pollInterval, navigate])
 
-    // Handle back
+    // Back: from the QR to the order (after a question: someone may just have paid), otherwise to the frames
     const handleBack = (): void => {
+        if (isCreatingOrder || payment.status === 'success') return
+        if (payment.status === 'pending') {
+            setIsConfirmModalOpen(true)
+            return
+        }
         if (pollInterval) clearInterval(pollInterval)
         navigate('/frames')
     }
 
-    const handleBackHome = (): void => {
-        if (pollInterval) clearInterval(pollInterval)
-        setIsConfirmModalOpen(true)
+    const resetPayment = (): void => {
+        orderRef.current = null
+        setPayment({ status: 'idle', orderId: null, qrisUrl: null, qrString: null, transactionId: null, expiredDatetime: null })
     }
 
-    const handleConfirmBackHome = (): void => {
-        endSession()
-        navigate('/')
+    const handleLeaveQr = (): void => {
+        if (!paidRef.current) resetPayment()
     }
 
     // Handle skip (for testing)
@@ -267,27 +277,29 @@ function PaymentGateway(): JSX.Element {
 
             if (e.key === '1') {
                 e.preventDefault()
-                if (payment.status !== 'idle') return
                 // With the flipbook package on, button 1 switches package; 2 cycles extra prints (0→6→0)
-                if (config.flipbookEnabled) setFlipbookChosen(v => !v)
+                if (payment.status !== 'idle') handleBack()
+                else if (config.flipbookEnabled) setFlipbookChosen(v => !v)
                 else if (additionalPrints > 0) handlePrintChange(-2)
+                else handleBack()
             } else if (e.key === '2') {
                 e.preventDefault()
-                if (payment.status !== 'idle' || isFlipbook) return
-                if (config.flipbookEnabled && additionalPrints >= 6) setAdditionalPrints(0)
+                if (payment.status !== 'idle') return
+                if (isFlipbook) handleBack()
+                else if (config.flipbookEnabled && additionalPrints >= 6) setAdditionalPrints(0)
                 else handlePrintChange(2)
             } else if (e.key === '3') {
                 e.preventDefault()
                 if (payment.status === 'idle') {
                     createOrder()
                 } else if (payment.status === 'expired' || payment.status === 'failed') {
-                    setPayment({ status: 'idle', orderId: null, qrisUrl: null, qrString: null, transactionId: null, expiredDatetime: null })
+                    resetPayment()
                 }
             }
         }
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [additionalPrints, payment.status, createOrder, config.flipbookEnabled, isFlipbook, isCreatingOrder, activeFrame, navigate])
+    }, [additionalPrints, payment.status, createOrder, config.flipbookEnabled, isFlipbook, isCreatingOrder, activeFrame, navigate, pollInterval])
 
     // Rail labels for the physical buttons (the handler above already maps 1/2/3); touch has its own buttons
     useButtonHints(
@@ -296,10 +308,13 @@ function PaymentGateway(): JSX.Element {
         : payment.status === 'idle' ? {
             1: config.flipbookEnabled
                 ? { label: isFlipbook ? 'Paket strip' : 'Paket flipbook', onScreen: true }
-                : additionalPrints > 0 ? { label: 'Kurangi cetak', onScreen: true } : null,
-            2: isFlipbook ? null : { label: 'Tambah cetak', onScreen: true },
+                : { label: additionalPrints > 0 ? 'Kurangi cetak' : 'Kembali', onScreen: true },
+            2: isFlipbook ? { label: 'Kembali', onScreen: true } : { label: 'Tambah cetak', onScreen: true },
             3: { label: 'Bayar', primary: true, onScreen: true }
+        } : payment.status === 'pending' ? {
+            1: { label: 'Kembali', onScreen: true }
         } : payment.status === 'expired' || payment.status === 'failed' ? {
+            1: { label: 'Kembali', onScreen: true },
             3: { label: 'Coba lagi', primary: true, onScreen: true }
         } : {}
     )
@@ -460,7 +475,7 @@ function PaymentGateway(): JSX.Element {
                                 <div className={styles.errorDisplay}>
                                     <span></span>
                                     <h3>Waktu Pembayaran Habis</h3>
-                                    <button onClick={() => setPayment({ status: 'idle', orderId: null, qrisUrl: null, qrString: null, transactionId: null, expiredDatetime: null })}>
+                                    <button onClick={resetPayment}>
                                         Coba Lagi
                                     </button>
                                 </div>
@@ -470,7 +485,7 @@ function PaymentGateway(): JSX.Element {
                                 <div className={styles.errorDisplay}>
                                     <h3>Pembayaran Gagal</h3>
                                     {paymentError && <p className={styles.errorReason}>{paymentError}</p>}
-                                    <button onClick={() => setPayment({ status: 'idle', orderId: null, qrisUrl: null, qrString: null, transactionId: null, expiredDatetime: null })}>
+                                    <button onClick={resetPayment}>
                                         Coba Lagi
                                     </button>
                                 </div>
@@ -484,7 +499,11 @@ function PaymentGateway(): JSX.Element {
             <ConfirmBackHomeModal
                 isOpen={isConfirmModalOpen}
                 onClose={() => setIsConfirmModalOpen(false)}
-                onConfirm={handleConfirmBackHome}
+                onConfirm={handleLeaveQr}
+                title="Batal bayar?"
+                message="Kalau sudah bayar, tunggu di sini. Sesi foto mulai sendiri begitu pembayaran masuk."
+                confirmLabel="Ya, kembali"
+                stayLabel="Tetap di sini"
             />
         </motion.div>
     )

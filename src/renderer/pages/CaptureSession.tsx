@@ -44,7 +44,7 @@ function CaptureSession(): JSX.Element {
     const { photos, addPhoto, startSession, currentSession, endSession, deadline, setDeadline } = useSessionStore()
     const isConcert = !!config.concertMode
     const retakeAfterShot = config.retakeMode === 'afterShot' && !isConcert
-    const [concertTimeUp, setConcertTimeUp] = useState(false)
+    const [timeUp, setTimeUp] = useState(false)
     const { isConnected } = useCameraStore()
 
     const [captureState, setCaptureState] = useState<CaptureState>('idle')
@@ -961,12 +961,12 @@ function CaptureSession(): JSX.Element {
         }
     }, [allSlotsFilled, captureState, navigate])
 
-    // Concert mode: time is up → finish the shot in progress, then go straight to finalize
+    // Time is up: finish the shot in progress first, then move on (it used to cut a running countdown)
     useEffect(() => {
-        if (concertTimeUp && captureState === 'idle') {
-            navigate('/finalize')
+        if (timeUp && (captureState === 'idle' || captureState === 'shotReview')) {
+            navigate(isConcert ? '/finalize' : '/review')
         }
-    }, [concertTimeUp, captureState, navigate])
+    }, [timeUp, captureState, isConcert, navigate])
 
     // Default view (160%) <-> wide view (100%) while idle: button 2, touch gets a pill in the top bar (same config as Landing)
     const wideView = isWideView(config.digitalZoom)
@@ -1167,7 +1167,7 @@ function CaptureSession(): JSX.Element {
             {isConcert ? (
                 <SessionTimer
                     duration={concertSecondsLeft}
-                    onTimeout={() => setConcertTimeUp(true)}
+                    onTimeout={() => setTimeUp(true)}
                     enabled={!!deadline}
                     label="Sisa waktu"
                     prominent
@@ -1175,7 +1175,7 @@ function CaptureSession(): JSX.Element {
             ) : (
                 <SessionTimer
                     duration={config.captureTimeout}
-                    onTimeout={() => navigate('/review')}
+                    onTimeout={() => setTimeUp(true)}
                     enabled={config.sessionTimerEnabled}
                     label="Sisa waktu"
                     prominent

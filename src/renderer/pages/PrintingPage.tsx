@@ -5,6 +5,7 @@ import { useSessionStore, useAppConfig, useQueueStore, useEventSessionStore } fr
 import { ConfirmBackHomeModal } from '../components/ConfirmBackHomeModal'
 import styles from './PrintingPage.module.css'
 import { SeboothLogo } from '../components/brand/SeboothLogo'
+import { printStrip } from '../lib/printStrip'
 
 function PrintingPage(): JSX.Element {
     const navigate = useNavigate()
@@ -81,133 +82,17 @@ function PrintingPage(): JSX.Element {
 
     const handlePrint = async () => {
         setError(null)
-
-        console.log('[PrintingPage] Starting print process...')
-        console.log('[PrintingPage] window.api available:', !!(window as any).api)
-        console.log('[PrintingPage] window.api.printer available:', !!(window as any).api?.printer)
-        console.log('[PrintingPage] window.api.printer.printWithOptions available:', typeof (window as any).api?.printer?.printWithOptions)
-        
-        console.log('[PrintingPage] Config:', config)
-        console.log('[PrintingPage] Printer enabled:', config.printerEnabled)
-        console.log('[PrintingPage] Printer name:', config.printerName)
-        console.log('[PrintingPage] Print Client enabled:', config.printClientEnabled)
-        console.log('[PrintingPage] Print Server URL:', config.printServerUrl)
-
-        // Check if printing is enabled
-        if (!config.printerEnabled) {
-            console.log('[PrintingPage] Printing is disabled, skipping...')
-            setError('Pencetakan dimatikan di pengaturan')
-            setTimeout(() => {
-                sendSessionCompletedAndGoHome(false)
-            }, 3000)
+        const result = await printStrip(config, currentSession!, printQuantity, pickupLabel || undefined)
+        if (!result.success) {
+            setError(result.error || 'Gagal mencetak')
+            // Wait a bit so the error can be read, then go home
+            setTimeout(() => sendSessionCompletedAndGoHome(false), 5000)
             return
         }
-
-        // Check if printer is selected (only needed for local print mode)
-        if (!config.printClientEnabled && !config.printerName) {
-            console.log('[PrintingPage] No printer selected, skipping...')
-            setError('Printer belum dipilih di pengaturan')
-            setTimeout(() => {
-                sendSessionCompletedAndGoHome(false)
-            }, 3000)
-            return
-        }
-
-        try {
-            const compositeDataUrl = currentSession?.compositePath
-
-            if (!compositeDataUrl) {
-                setError('Gambar strip tidak ditemukan untuk dicetak')
-                setTimeout(() => {
-                    sendSessionCompletedAndGoHome(false)
-                }, 5000)
-                return
-            }
-
-            // Use the selected print quantity
-            const copies = Math.max(1, Math.round(printQuantity / 2))
-
-            // --- REMOTE PRINT MODE (Print Client) ---
-            if (config.printClientEnabled && config.printServerUrl) {
-                console.log(`[PrintingPage] REMOTE PRINT MODE — Sending ${copies} copies to Print Server: ${config.printServerUrl}`)
-
-                const result = await (window as any).api.printer.remotePrint({
-                    imageData: compositeDataUrl,
-                    copies,
-                    sessionId: currentSession!.id,
-                    label: pickupLabel || undefined
-                })
-
-                console.log('[PrintingPage] Remote print result:', result)
-
-                if (!result.success) {
-                    setError(result.error || 'Cetak jarak jauh gagal. Periksa sambungan ke server cetak.')
-                    setTimeout(() => {
-                        sendSessionCompletedAndGoHome(false)
-                    }, 5000)
-                } else {
-                    setPrintCompleted(true)
-                    recordPrint(printQuantity)
-                    if (result.data?.queued) setPrintDeferred(true)
-                    sendSessionCompletedAndGoHome()
-                }
-                return
-            }
-
-            // --- LOCAL PRINT MODE (Default) ---
-            // Find strip in session folder
-            let stripPath: string | null = null
-            try {
-                const findResult = await (window as any).api.system.findSessionStrip(currentSession!.id)
-                if (findResult.success && findResult.data) {
-                    stripPath = findResult.data
-                }
-            } catch { /* ignore, use fallback */ }
-
-            // Fallback: use the base64 composite we have in state
-            if (!stripPath && currentSession?.compositePath) {
-                const saveResult = await (window as any).api.system.saveDataUrl(
-                    currentSession.compositePath,
-                    `strip_${currentSession.id}.jpg`
-                )
-                if (saveResult.success && saveResult.data) {
-                    stripPath = saveResult.data
-                }
-            }
-
-            console.log(`[PrintingPage] LOCAL PRINT — Printing ${copies} copies to printer: ${config.printerName}`)
-            console.log('[PrintingPage] Using compositePath length:', compositeDataUrl.length)
-            
-            // This promise resolves when the OS print spooler accepts the job
-            console.log('[PrintingPage] Calling window.api.printer.printWithOptions...')
-            const result = await (window as any).api.printer.printWithOptions({
-                printerName: config.printerName,
-                data: compositeDataUrl,
-                copies,
-                sessionId: currentSession!.id,
-                options: {}
-            })
-            
-            console.log('[PrintingPage] Print result:', result)
-            
-            if (!result.success) {
-                setError(result.error || 'Gagal mencetak')
-                // If print fails, wait a bit so user can read the error, then go home
-                setTimeout(() => {
-                    sendSessionCompletedAndGoHome(false)
-                }, 5000)
-            } else {
-                // Success! Mark as completed and go home
-                setPrintCompleted(true)
-                recordPrint(printQuantity)
-                sendSessionCompletedAndGoHome()
-            }
-        } catch (err) {
-            setError('Gagal mencetak: ' + (err as Error).message)
-            setTimeout(() => {
-                sendSessionCompletedAndGoHome(false)
-            }, 5000)
-        }
+        setPrintCompleted(true)
+        recordPrint(printQuantity)
+        if (result.queued) setPrintDeferred(true)
+        sendSessionCompletedAndGoHome()
     }
 
     const handleBackHome = () => {

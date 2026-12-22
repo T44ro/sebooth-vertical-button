@@ -46,9 +46,9 @@ const defaultConfig: AppConfig = {
     printerName: '',
 
     // Per-session timeouts
-    frameSelectionTimeout: 60,
-    captureTimeout: 120,
-    postProcessingTimeout: 90,
+    frameSelectionTimeout: 180,
+    captureTimeout: 300,
+    postProcessingTimeout: 180,
     sessionTimerEnabled: true,
     // Payment Gateway
     paymentEnabled: false,

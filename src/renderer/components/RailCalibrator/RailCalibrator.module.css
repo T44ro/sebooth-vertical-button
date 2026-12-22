@@ -1,0 +1,97 @@
+.overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-right: 165px;
+    background: var(--brand-royal);
+    color: #FFFFFF;
+    touch-action: none;
+    user-select: none;
+}
+
+.guide {
+    max-width: 460px;
+    padding: 24px;
+}
+
+.guide h2 {
+    margin: 0 0 16px;
+    font-size: 32px;
+    font-weight: 800;
+}
+
+.guide p {
+    margin: 0 0 12px;
+    color: #FFFFFF;
+    font-size: 18px;
+    line-height: 1.45;
+}
+
+.guide button {
+    margin-top: 12px;
+    min-height: 48px;
+    padding: 0 28px;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--brand-ink);
+    background: #FFFFFF;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+/* Same width, badge size and notch as the portrait ButtonRail */
+.rail {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 165px;
+    background: var(--brand-ink);
+    border-left: 4px solid var(--brand-orange);
+}
+
+.marker {
+    position: absolute;
+    right: 17px;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    font-size: 25px;
+    font-weight: 900;
+    color: var(--brand-ink);
+    background: #FFFFFF;
+    border-radius: 50%;
+    cursor: grab;
+}
+
+.marker::after {
+    content: '';
+    position: absolute;
+    right: -10px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-left: 8px solid #FFFFFF;
+    border-top: 7px solid transparent;
+    border-bottom: 7px solid transparent;
+}
+
+/* Easier to grab than the badge itself */
+.marker::before {
+    content: '';
+    position: absolute;
+    inset: -14px -17px -14px -100px;
+}
+
+.active {
+    background: var(--brand-orange);
+}
+
+.active::after {
+    border-left-color: var(--brand-orange);
+}
