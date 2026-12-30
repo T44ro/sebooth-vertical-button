@@ -9,7 +9,7 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "postinstall": "install-electron && electron-builder install-app-deps",
-    "prebuild:dist": "node scripts/copy-ffmpeg.js && node scripts/copy-gcs-key.js",
+    "prebuild:dist": "node scripts/copy-ffmpeg.js",
     "build:win": "npm run prebuild:dist && npm run build && electron-builder --win",
     "build:mac": "npm run prebuild:dist && npm run build && electron-builder --mac",
     "build:linux": "npm run prebuild:dist && npm run build && electron-builder --linux",
@@ -88,10 +88,6 @@
         "filter": [
           "**/*"
         ]
-      },
-      {
-        "from": ".env",
-        "to": ".env"
       },
       {
         "from": "src/main/lib/canon/",

@@ -5,8 +5,8 @@
 //       RELEASE_PUBLIC_KEY in src/shared/guardPins.ts.
 //   npm run build:win && node scripts/publish-release.mjs publish <release-key.pem>
 //       Signs dist/Sebooth-Setup-<version>.exe and uploads installer, blockmap, .sig, then latest.yml
-//       (last, so booths never see a version whose files are missing). Uses the GCS key from
-//       GCS_KEY_PATH or ./google-key.json. Then send "Update" from Admin -> Booth Guard.
+//       (last, so booths never see a version whose files are missing). Set GCS_KEY_PATH to the GCS
+//       key file for releases, kept outside this repo. Then send "Update" from Admin -> Booth Guard.
 //   node scripts/publish-release.mjs sign <release-key.pem>     sign only (no upload)
 
 import { createHash, createPrivateKey, generateKeyPairSync, sign } from 'node:crypto'
@@ -57,8 +57,9 @@ if (cmd === 'sign') process.exit(0)
 const m = /^https:\/\/storage\.googleapis\.com\/([^/]+)\/(.+)$/.exec(feed || '')
 if (!m) fail(`build.publish[0].url is not a storage.googleapis.com URL: ${feed}`)
 const [, bucketName, prefix] = m
-const keyFile = process.env.GCS_KEY_PATH || join(root, 'google-key.json')
-if (!existsSync(keyFile)) fail(`GCS key not found at ${keyFile} (set GCS_KEY_PATH)`)
+// No default: ./google-key.json was the sebooth-uploader key, deleted after it leaked in old installers
+const keyFile = process.env.GCS_KEY_PATH
+if (!keyFile || !existsSync(keyFile)) fail(`Set GCS_KEY_PATH to the GCS key file for releases (now: ${keyFile || 'not set'})`)
 
 const { Storage } = await import('@google-cloud/storage')
 const bucket = new Storage({ keyFilename: keyFile }).bucket(bucketName)

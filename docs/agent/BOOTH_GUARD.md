@@ -32,7 +32,7 @@ Approval, lockdown, dan remote control untuk setiap instalasi Sebooth. Website (
 6. Desktop: isi `src/shared/guardPins.ts` (`SERVER_PUBLIC_KEY`, `OWNER_KEYS` = snippet tiap device, `RECOVERY_PUBLIC_KEYS`). Build + install.
 7. Setiap booth muncul `pending` di dashboard → Approve dengan passkey. Set PIN admin (tombol "PIN admin").
 8. Setelah semua booth jalan dengan build guard:
-   - `.env` dan `gcs-key.json` otomatis tidak ikut installer guard (`scripts/afterPack.cjs`), dan `publish-release.mjs` menolak build yang masih membawanya;
+   - `.env` dan `gcs-key.json` tidak pernah ikut installer (`scripts/afterPack.cjs`), dan `publish-release.mjs` menolak build yang masih membawanya;
    - kosongkan `dokuSecretKey`, `midtransServerKey`, `queueWebhookSecret` di Admin tiap booth (tidak dipakai lagi);
    - ganti `QUEUE_WEBHOOK_SECRET` di Vercel ke nilai acak baru (default lama `sebooth-queue-webhook-2026` tertanam di semua build lama), rotasi Gmail app password, DOKU secret, Midtrans server key, dan buat service account GCS baru — semua yang lama sudah pernah ikut di installer;
    - cabut izin tulis anon di tabel `sessions`/`media` Supabase.
@@ -46,7 +46,7 @@ Feed: `https://storage.googleapis.com/sebooth-media-konser/releases/win` (`build
 2. Tiap rilis: naikkan `version` di `package.json` → `npm run build:win` → `node scripts/publish-release.mjs publish <release-key.pem>` (upload installer, blockmap, `.sig`, lalu `latest.yml`; versi yang sama tidak bisa di-upload dua kali).
 3. Admin → Booth Guard → tombol **Update** pada booth → isi versinya → tanda tangani dengan passkey. Progres (`checking/downloading/verifying/installing/failed`) muncul di kartu booth.
 
-Hanya booth `active` yang mau update; downgrade ditolak. Kunci GCS untuk upload rilis ada di PC developer (`GCS_KEY_PATH` / `google-key.json`), bukan di booth.
+Hanya booth `active` yang mau update; downgrade ditolak. Kunci GCS untuk upload rilis dibaca dari env `GCS_KEY_PATH` (file di luar repo); `google-key.json` lama milik `sebooth-uploader` sudah dihapus karena bocor.
 
 ## HP owner hilang
 

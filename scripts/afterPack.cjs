@@ -6,13 +6,11 @@ const fs = require('fs')
 const path = require('path')
 const { flipFuses, FuseVersion, FuseV1Options } = require('@electron/fuses')
 
-// Guarded builds reach payment, uploads and email through the server, and their installer is downloadable by
-// anyone (public update feed): ship them without the .env passwords and the Google Cloud key.
+// Installers get copied and the update feed is public, so no build may carry the .env passwords or a Google
+// Cloud key, even if one is left in resources/. Booths reach payment, uploads and email through the server.
 function dropSecrets(context) {
-    const pins = fs.readFileSync(path.join(__dirname, '../src/shared/guardPins.ts'), 'utf8')
-    if (!/SERVER_PUBLIC_KEY\s*=\s*'[^']+'/.test(pins)) return
     for (const f of ['.env', 'resources/gcs-key.json']) fs.rmSync(path.join(context.packager.getResourcesDir(context.appOutDir), f), { force: true })
-    console.log('[afterPack] Guarded build: .env and gcs-key.json left out')
+    console.log('[afterPack] .env and gcs-key.json left out')
 }
 
 exports.default = async function afterPack(context) {
