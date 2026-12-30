@@ -460,6 +460,10 @@ function PaymentGateway(): JSX.Element {
                                             </div>
                                         )}
                                     </div>
+                                    <button onClick={handleBack} className={styles.qrBackBtn}>
+                                        <span className={styles.qrBackKey}>1</span>
+                                        Kembali
+                                    </button>
                                 </div>
                             )}
 

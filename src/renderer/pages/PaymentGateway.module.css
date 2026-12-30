@@ -520,6 +520,36 @@
     margin-bottom: var(--spacing-md);
 }
 
+.qrBackBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: var(--spacing-md);
+    padding: 12px 32px;
+    font-size: 26px;
+    font-weight: 900;
+    background: #FFFFFF;
+    border: var(--ink-line);
+    border-radius: var(--radius-full);
+    color: var(--brand-ink);
+    cursor: pointer;
+}
+
+.qrBackKey {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--brand-ink);
+    color: #FFFFFF;
+}
+
+/* LANDSCAPE (touch booth) ONLY: no physical buttons, so no number */
+:global(body.app-landscape) .qrBackKey {
+    display: none;
+}
+
 /* ── PORTRAIT MODE OVERRIDES ── */
 :global(body.app-portrait) .container {
     width: 100% !important;
