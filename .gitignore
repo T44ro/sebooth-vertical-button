@@ -45,3 +45,16 @@ gen-lang-client-*.json
 graphify-out/
 .agents/mcp_config.json
 .claude/settings.local.json
+
+# Keys and passwords: never in the repo
+.env
+.env.*
+!.env.example
+*.pem
+google-key*.json
+gen-lang-client-*.json
+gcs-*.json
+server-keys.txt
+server-vercel.txt
+queue-secret.txt
+VERCEL-ENV.md

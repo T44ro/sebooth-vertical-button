@@ -127,7 +127,8 @@ export async function loadIdentity(): Promise<{ identity: Identity; fresh: boole
         if (s.fingerprint === fingerprint) {
             const privateKey = createPrivateKey(unseal(s.sealedKey))
             if (spki(createPublicKey(privateKey)) === s.publicKey) {
-                const identity: Identity = { deviceId: s.deviceId, publicKey: s.publicKey, privateKey, fingerprint, counter: s.counter }
+                // +100: a power cut can undo the last counter write; sending that counter again looks like a clone
+                const identity: Identity = { deviceId: s.deviceId, publicKey: s.publicKey, privateKey, fingerprint, counter: s.counter + 100 }
                 void saveBackup(identity) // booths installed before the backup existed
                 return { identity, fresh: false }
             }

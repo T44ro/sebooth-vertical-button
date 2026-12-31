@@ -210,7 +210,8 @@ async function heartbeat(): Promise<void> {
             frameInstall: lastFrameInstall, // { frameId, result, at } of the last owner install_frame
             testPhoto: lastTestPhoto, // { at, ok, error } of the last owner test capture
             paper: getPrinterPaper(), // { remaining, status, at } from DNP printers, else null
-            update: updateState()
+            update: updateState(),
+            ownerKeys: OWNER_KEYS.map(k => k.credentialId) // the website refuses a passkey this build does not trust
         }
     })
     if (!res || res.deviceId !== identity.deviceId || res.counter !== identity.counter) return
