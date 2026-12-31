@@ -28,6 +28,14 @@ export const OWNER_KEYS: OwnerKeyPin[] = [
         rpId: 'sebooth.in',
         origins: ['https://www.sebooth.in', 'https://sebooth.in'],
         label: 'HP Jonar'
+    },
+    {
+        credentialId: 'rLwz_3Dbbim-Akzmcey8xQ',
+        jwk: { x: 'tBqPrhbzST30E43rbxtWkSfNr8Nvklj2W6C5k4b9AT0', y: 'bnQMxYEIu8aeqEPJzPjfq17cbkNKLj10_qoqKJ61fYo', crv: 'P-256', kty: 'EC' },
+        alg: -7,
+        rpId: 'sebooth.in',
+        origins: ['https://www.sebooth.in', 'https://sebooth.in'],
+        label: 'Tab Alif'
     }
 ]
 
